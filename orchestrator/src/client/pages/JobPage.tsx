@@ -33,7 +33,6 @@ import { JobBriefPane } from "@/client/components/JobBriefPane";
 import { JobDescriptionPanel } from "@/client/components/JobDescriptionPanel";
 import { invalidateJobData } from "@/client/hooks/queries/invalidate";
 import {
-  useCheckSponsorMutation,
   useGenerateJobPdfMutation,
   useMarkAsAppliedMutation,
   useRescoreJobMutation,
@@ -77,6 +76,7 @@ import {
   type LogEventFormValues,
   LogEventModal,
 } from "../components/LogEventModal";
+import { InterviewDialog } from "./InterviewDialog";
 import { getDeleteEventDescription } from "./job/deleteEventDescription";
 import { JobTimeline } from "./job/Timeline";
 import { JobDocumentsPanel } from "./job-page/JobDocumentsPanel";
@@ -201,7 +201,6 @@ export const JobPage: React.FC = () => {
   const skipJobMutation = useSkipJobMutation();
   const rescoreJobMutation = useRescoreJobMutation();
   const generatePdfMutation = useGenerateJobPdfMutation();
-  const checkSponsorMutation = useCheckSponsorMutation();
 
   const job = jobQuery.data ?? null;
   const events = mergeEvents(eventsQuery.data ?? [], pendingEventRef.current);
@@ -289,6 +288,11 @@ export const JobPage: React.FC = () => {
   const loadData = React.useCallback(async () => {
     if (!id) return;
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["interview", id] }),
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.jobs.inProgressBoard(),
+      }),
+      queryClient.invalidateQueries({ queryKey: ["interview-freezes"] }),
       queryClient.invalidateQueries({ queryKey: queryKeys.jobs.detail(id) }),
       queryClient.invalidateQueries({
         queryKey: queryKeys.jobs.stageEvents(id),
@@ -435,14 +439,6 @@ export const JobPage: React.FC = () => {
       if (!job) return;
       await generatePdfMutation.mutateAsync(job.id);
       toast.success("Resume PDF generated");
-    });
-  };
-
-  const handleCheckSponsor = async () => {
-    await runAction("check-sponsor", async () => {
-      if (!job) return;
-      await checkSponsorMutation.mutateAsync(job.id);
-      toast.success("Sponsor check completed");
     });
   };
 
@@ -615,6 +611,22 @@ export const JobPage: React.FC = () => {
           <div className="space-y-4">
             {activeMemoryView === "overview" && (
               <section className="space-y-4">
+                {(job.status === "applied" || job.status === "in_progress") && (
+                  <InterviewDialog
+                    key={job.id}
+                    id={job.id}
+                    inline
+                    refresh={loadData}
+                  />
+                )}
+                {!isApplied && !isInProgress && job.jobDescription && (
+                  <InterviewDialog
+                    key={job.id}
+                    id={job.id}
+                    descriptionOnly
+                    refresh={loadData}
+                  />
+                )}
                 <OverviewGhostwriterComposer
                   job={job}
                   baseJobPath={baseJobPath}
@@ -622,7 +634,10 @@ export const JobPage: React.FC = () => {
                   navigationState={jobPageNavigationState}
                 />
 
-                <JobBriefPane job={job} />
+                {(job.jobBrief ||
+                  !(
+                    job.status === "applied" || job.status === "in_progress"
+                  )) && <JobBriefPane job={job} />}
 
                 <div className="grid gap-4 lg:grid-cols-2">
                   <article className="rounded-xl border border-border/50 bg-card/75 p-4">
@@ -704,11 +719,13 @@ export const JobPage: React.FC = () => {
                         </div>
                       </div>
                     </div>
-                    {jobDescriptionPreview && (
-                      <p className="mt-4 line-clamp-3 text-sm leading-6 text-muted-foreground">
-                        {jobDescriptionPreview}
-                      </p>
-                    )}
+                    {jobDescriptionPreview &&
+                      job.status !== "applied" &&
+                      job.status !== "in_progress" && (
+                        <p className="mt-4 line-clamp-3 text-sm leading-6 text-muted-foreground">
+                          {jobDescriptionPreview}
+                        </p>
+                      )}
                     <Button
                       asChild
                       size="sm"
@@ -825,10 +842,20 @@ export const JobPage: React.FC = () => {
                   onRegeneratePdf={() => void handleRegeneratePdf()}
                 />
 
-                <JobBriefPane job={job} />
+                {(job.jobBrief ||
+                  !(
+                    job.status === "applied" || job.status === "in_progress"
+                  )) && <JobBriefPane job={job} />}
 
                 <div id="job-description-panel">
+                  <InterviewDialog
+                    key={job.id}
+                    id={job.id}
+                    descriptionOnly
+                    refresh={loadData}
+                  />
                   <JobDescriptionPanel
+                    defaultOpen={false}
                     description={job.jobDescription}
                     jobUrl={job.jobUrl}
                     onSave={handleSaveJobDescription}
@@ -956,7 +983,6 @@ export const JobPage: React.FC = () => {
               onViewJobDescription={handleViewJobDescription}
               onCopyJobInfo={() => void handleCopyJobInfo()}
               onRescore={() => void handleRescore()}
-              onCheckSponsor={() => void handleCheckSponsor()}
             />
           )}
         </div>

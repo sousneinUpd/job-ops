@@ -10,7 +10,7 @@ import type {
   StageEvent,
   StageEventMetadata,
 } from "@shared/types";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/index";
 import {
@@ -33,6 +33,7 @@ function tasksScopeFilter() {
 }
 
 const STAGE_TO_STATUS: Record<ApplicationStage, JobStatus> = {
+  created: "in_progress",
   applied: "applied",
   recruiter_screen: "in_progress",
   assessment: "in_progress",
@@ -60,6 +61,16 @@ const INTERVIEW_STAGES = new Set<ApplicationStage>([
 
 export const stageEventMetadataSchema = z
   .object({
+    rejectionStage: z
+      .enum([
+        "created",
+        "applied",
+        "recruiter_screen",
+        "technical_interview",
+        "onsite",
+        "offer",
+      ])
+      .optional(),
     note: z.string().nullable().optional(),
     actor: z.enum(["system", "user"]).optional(),
     groupId: z.string().nullable().optional(),
@@ -74,6 +85,9 @@ export const stageEventMetadataSchema = z
   })
   .strict();
 
+// Backfilled applications may predate the day they were added to the board.
+export const rejectionOrder = sql`case when exists(select 1 from stage_events as past where past.application_id=stage_events.application_id and past.outcome='rejected') then rowid else 0 end`;
+export const initialCreationRank = sql`case when ${stageEvents.toStage} = 'created' and ${stageEvents.fromStage} is null then 0 else 1 end`;
 export async function getStageEvents(
   applicationId: string,
 ): Promise<StageEvent[]> {
@@ -86,7 +100,12 @@ export async function getStageEvents(
         eq(stageEvents.applicationId, applicationId),
       ),
     )
-    .orderBy(asc(stageEvents.occurredAt));
+    .orderBy(
+      asc(initialCreationRank),
+      asc(rejectionOrder),
+      asc(stageEvents.occurredAt),
+      sql`rowid ASC`,
+    );
 
   return rows.map((row) => ({
     id: row.id,
@@ -164,7 +183,12 @@ export function transitionStage(
           eq(stageEvents.applicationId, applicationId),
         ),
       )
-      .orderBy(desc(stageEvents.occurredAt))
+      .orderBy(
+        desc(initialCreationRank),
+        desc(rejectionOrder),
+        desc(stageEvents.occurredAt),
+        sql`rowid DESC`,
+      )
       .limit(1)
       .get();
 
@@ -198,10 +222,24 @@ export function transitionStage(
     if (toStage !== "no_change" && !isNoteEvent) {
       updates.status = STAGE_TO_STATUS[finalToStage];
 
-      if (finalToStage === "applied" && !job.appliedAt) {
-        updates.appliedAt = new Date().toISOString();
+      if (
+        finalToStage === "applied" &&
+        (!job.appliedAt ||
+          fromStage === "closed" ||
+          parsedMetadata?.reasonCode === "new_attempt" ||
+          parsedMetadata?.reasonCode === "freeze_reapply")
+      ) {
+        updates.appliedAt = new Date(timestamp * 1000).toISOString();
       }
 
+      if (
+        finalToStage !== "closed" &&
+        (job.closedAt || job.outcome) &&
+        !outcome
+      ) {
+        updates.closedAt = null;
+        updates.outcome = null;
+      }
       if (finalToStage === "closed") {
         updates.closedAt = timestamp;
       }
@@ -288,11 +326,16 @@ export function updateStageEvent(
           eq(stageEvents.applicationId, event.applicationId),
         ),
       )
-      .orderBy(desc(stageEvents.occurredAt))
+      .orderBy(
+        desc(initialCreationRank),
+        desc(rejectionOrder),
+        desc(stageEvents.occurredAt),
+        sql`rowid DESC`,
+      )
       .limit(1)
       .get();
 
-    if (lastEvent && lastEvent.id === eventId) {
+    if (lastEvent) {
       const job = tx
         .select()
         .from(jobs)
@@ -300,6 +343,19 @@ export function updateStageEvent(
         .get();
       if (!job) throw new Error("Job not found");
 
+      const firstApplied = tx
+        .select()
+        .from(stageEvents)
+        .where(
+          and(
+            stageEventsScopeFilter(),
+            eq(stageEvents.applicationId, event.applicationId),
+            eq(stageEvents.toStage, "applied"),
+          ),
+        )
+        .orderBy(desc(rejectionOrder), asc(stageEvents.occurredAt))
+        .all()
+        .find((row) => parseMetadata(row.metadata)?.eventType !== "note");
       const metadata = parseMetadata(lastEvent.metadata);
       const lastStage = lastEvent.toStage as ApplicationStage;
       const { outcome, closedAt } = resolveOutcomeAndClosedAt({
@@ -314,6 +370,11 @@ export function updateStageEvent(
       tx.update(jobs)
         .set({
           status: STAGE_TO_STATUS[lastStage],
+          appliedAt: firstApplied
+            ? new Date(firstApplied.occurredAt * 1000).toISOString()
+            : event.toStage === "applied"
+              ? null
+              : job.appliedAt,
           outcome,
           closedAt,
           updatedAt: new Date().toISOString(),
@@ -347,7 +408,12 @@ export function deleteStageEvent(eventId: string): void {
           eq(stageEvents.applicationId, event.applicationId),
         ),
       )
-      .orderBy(desc(stageEvents.occurredAt))
+      .orderBy(
+        desc(initialCreationRank),
+        desc(rejectionOrder),
+        desc(stageEvents.occurredAt),
+        sql`rowid DESC`,
+      )
       .limit(1)
       .get();
 
@@ -359,6 +425,19 @@ export function deleteStageEvent(eventId: string): void {
         .get();
       if (!job) throw new Error("Job not found");
 
+      const firstApplied = tx
+        .select()
+        .from(stageEvents)
+        .where(
+          and(
+            stageEventsScopeFilter(),
+            eq(stageEvents.applicationId, event.applicationId),
+            eq(stageEvents.toStage, "applied"),
+          ),
+        )
+        .orderBy(desc(rejectionOrder), asc(stageEvents.occurredAt))
+        .all()
+        .find((row) => parseMetadata(row.metadata)?.eventType !== "note");
       const metadata = parseMetadata(lastEvent.metadata);
       const lastStage = lastEvent.toStage as ApplicationStage;
       const { outcome, closedAt } = resolveOutcomeAndClosedAt({
@@ -373,6 +452,11 @@ export function deleteStageEvent(eventId: string): void {
       tx.update(jobs)
         .set({
           status: STAGE_TO_STATUS[lastStage],
+          appliedAt: firstApplied
+            ? new Date(firstApplied.occurredAt * 1000).toISOString()
+            : event.toStage === "applied"
+              ? null
+              : job.appliedAt,
           outcome,
           closedAt,
           updatedAt: new Date().toISOString(),

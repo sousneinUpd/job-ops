@@ -1,3 +1,4 @@
+import { androidProfile, jobKey } from "@shared/android-profile";
 /**
  * Job repository - data access layer for jobs.
  */
@@ -575,17 +576,22 @@ export async function createJobs(
     }
   >();
 
+  let skipped = 0;
   for (const input of inputOrInputs) {
-    const existing = byUrl.get(input.jobUrl);
+    if (process.env.JOBOPS_LOCAL_RU_CV && !androidProfile(input)) {
+      skipped++;
+      continue;
+    }
+    const key = jobKey(input.jobUrl);
+    const existing = byUrl.get(key);
     if (existing) {
       existing.count += 1;
     } else {
-      byUrl.set(input.jobUrl, { input, count: 1 });
+      byUrl.set(key, { input, count: 1 });
     }
   }
 
   let created = 0;
-  let skipped = 0;
   let processed = 0;
 
   const uniqueUrls = Array.from(byUrl.keys());
@@ -596,14 +602,14 @@ export async function createJobs(
   const existingRows = await db
     .select({ jobUrl: jobs.jobUrl })
     .from(jobs)
-    .where(and(jobsScopeFilter(), inArray(jobs.jobUrl, uniqueUrls)));
-  const existingUrlSet = new Set(existingRows.map((row) => row.jobUrl));
+    .where(jobsScopeFilter());
+  const existingUrlSet = new Set(existingRows.map((row) => jobKey(row.jobUrl)));
 
   for (const { input, count } of byUrl.values()) {
     processed += 1;
     onProgress?.(input, processed, byUrl.size);
 
-    if (existingUrlSet.has(input.jobUrl)) {
+    if (existingUrlSet.has(jobKey(input.jobUrl))) {
       skipped += count;
       continue;
     }

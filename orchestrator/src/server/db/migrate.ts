@@ -7,6 +7,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { getDataDir } from "../config/dataDir";
+import { installAgentTables } from "../services/local-tasks/tables";
 
 // Database path - can be overridden via env for Docker
 const DB_PATH = join(getDataDir(), "jobs.db");
@@ -1898,5 +1899,6 @@ sqlite.exec(
   "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_id ON auth_sessions(user_id)",
 );
 
+installAgentTables(sqlite);
 sqlite.close();
 console.log("🎉 Database migrations complete!");

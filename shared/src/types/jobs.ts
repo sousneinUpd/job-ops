@@ -15,6 +15,7 @@ export type JobStatus =
   | "expired"; // Deadline passed
 
 export const APPLICATION_STAGES = [
+  "created",
   "applied",
   "recruiter_screen",
   "assessment",
@@ -28,6 +29,7 @@ export const APPLICATION_STAGES = [
 export type ApplicationStage = (typeof APPLICATION_STAGES)[number];
 
 export const STAGE_LABELS: Record<ApplicationStage, string> = {
+  created: "Создано",
   applied: "Applied",
   recruiter_screen: "Recruiter Screen",
   assessment: "Assessment",
@@ -81,6 +83,10 @@ export const INTERVIEW_OUTCOMES = [
 export type InterviewOutcome = (typeof INTERVIEW_OUTCOMES)[number];
 
 export interface StageEventMetadata {
+  rejectionStage?: Exclude<
+    ApplicationStage,
+    "closed" | "assessment" | "hiring_manager_screen"
+  >;
   note?: string | null;
   actor?: "system" | "user";
   groupId?: string | null;

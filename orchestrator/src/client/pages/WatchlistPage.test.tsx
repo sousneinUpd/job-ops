@@ -299,7 +299,10 @@ describe("WatchlistPage", () => {
     expect(
       screen.getByRole("columnheader", { name: "Posted" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("May 1, 2026")).toBeInTheDocument();
+    const posted = new Date("2026-05-01").toLocaleDateString(undefined, {
+      dateStyle: "medium",
+    });
+    expect(screen.getByText(posted)).toBeInTheDocument();
     expect(
       screen.getAllByRole("button", { name: /more actions/i }),
     ).toHaveLength(2);

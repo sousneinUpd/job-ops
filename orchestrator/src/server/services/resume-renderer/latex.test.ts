@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -411,10 +411,7 @@ describe("latex resume renderer", () => {
         jobId: "job-render-success",
       });
 
-      const stats = spawnSync("sh", ["-lc", `test -s "${outputPath}"`], {
-        stdio: "ignore",
-      });
-      expect(stats.status).toBe(0);
+      expect((await stat(outputPath)).size).toBeGreaterThan(0);
     },
   );
 

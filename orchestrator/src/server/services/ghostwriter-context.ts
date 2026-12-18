@@ -1,6 +1,7 @@
-import { open } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { badRequest, notFound } from "@infra/errors";
 import { logger } from "@infra/logger";
+import { getRequestContext } from "@infra/request-context";
 import { sanitizeUnknown } from "@infra/sanitize";
 import {
   buildGhostwriterDocumentContextItems,
@@ -378,6 +379,89 @@ async function isStopSlopEnabled(): Promise<boolean> {
   );
 }
 
+export function chooseLocalApplicationResume(job: Job) {
+  const ruPath = process.env.JOBOPS_LOCAL_RU_CV;
+  const enPath = process.env.JOBOPS_LOCAL_EN_CV;
+  const username = process.env.JOBOPS_LOCAL_CV_USERNAME?.trim();
+  if (
+    !ruPath ||
+    !enPath ||
+    !username ||
+    getRequestContext()?.username !== username
+  ) {
+    return undefined;
+  }
+
+  const country = (
+    job.locationEvidence?.countryKey ??
+    job.locationEvidence?.country ??
+    ""
+  )
+    .trim()
+    .toLowerCase();
+  const russianLocation =
+    /(?:^|[\s,(])(?:россия|рф|russia|москва|санкт-петербург|moscow|saint petersburg)(?=$|[\s,)])/iu.test(
+      job.location ?? "",
+    );
+  const isRussian = country
+    ? /^(?:ru|rus|russia|russian federation|россия|рф)$/u.test(country)
+    : job.source === "headhunter" || russianLocation;
+  return isRussian
+    ? {
+        path: ruPath,
+        language: "Russian",
+        rule: "Use only facts confirmed by the selected résumé or profile.",
+      }
+    : {
+        path: enPath,
+        language: "English",
+        rule: "Do not infer visa sponsorship or remote eligibility.",
+      };
+}
+
+function getLocalDraftLanguage(job: Job, fallback: string): string {
+  const description = stripHtmlTags(job.jobDescription ?? "")
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        !/^(?:Вакансия компании|Создана|Регион|Предполагаемый уровень месячного дохода|Источник|Отклик):/u.test(
+          line.trim(),
+        ),
+    )
+    .join(" ");
+  const latin = (description.match(/[a-z]/gi) ?? []).length;
+  const cyrillic = (description.match(/[а-яё]/gi) ?? []).length;
+  const meaningfulTitle = job.title.replace(
+    /\b(?:Android|Kotlin|Compose|Senior|Lead|Middle|Junior|KMP)\b/gi,
+    "",
+  );
+  const englishTitle =
+    /\b(?:developer|engineer|architect)\b/i.test(meaningfulTitle) &&
+    !/[а-яё]/i.test(meaningfulTitle);
+  return (latin >= 45 && latin > cyrillic * 3) ||
+    (latin + cyrillic < 45 && englishTitle)
+    ? "English"
+    : fallback;
+}
+
+async function loadLocalApplicationResume(path: string): Promise<string> {
+  try {
+    const text = await extractPdfText(await readFile(path));
+    const sanitized = text
+      .replace(
+        /https?:\/\/\S+|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi,
+        "[contact omitted]",
+      )
+      .replace(/(?:^|\s)\+[\d ()-]{8,}\d/g, " [contact omitted]");
+    if (!sanitized.trim()) throw new Error("Empty resume");
+    return truncate(sanitized, 12000);
+  } catch {
+    throw badRequest(
+      "Could not read the selected local application CV. Check the configured PDF.",
+    );
+  }
+}
+
 export async function buildJobChatPromptContext(
   jobId: string,
   selectedNoteIds: readonly string[] = [],
@@ -389,11 +473,12 @@ export async function buildJobChatPromptContext(
     throw notFound("Job not found");
   }
 
+  const resume = chooseLocalApplicationResume(job);
   const style = await getWritingStyle();
 
   let profile: ResumeProfile = {};
   try {
-    profile = await filterProfileProjectsForAi(await getProfile());
+    if (!resume) profile = await filterProfileProjectsForAi(await getProfile());
   } catch (error) {
     logger.warn("Failed to load profile for job chat context", {
       jobId,
@@ -401,7 +486,9 @@ export async function buildJobChatPromptContext(
     });
   }
 
-  const profileSnapshot = buildProfileSnapshot(profile);
+  const profileSnapshot = resume
+    ? await loadLocalApplicationResume(resume.path)
+    : buildProfileSnapshot(profile);
   const [
     baseSystemPrompt,
     stopSlopEnabled,
@@ -415,9 +502,20 @@ export async function buildJobChatPromptContext(
     buildSelectedEmailsSnapshot(jobId, selectedEmailIds),
     buildSelectedDocumentsSnapshot(jobId, selectedDocumentIds),
   ]);
-  const systemPrompt = stopSlopEnabled
+  const styledSystemPrompt = stopSlopEnabled
     ? `${baseSystemPrompt}\n\n${STOP_SLOP_GHOSTWRITER_PROMPT}`
     : baseSystemPrompt;
+  const systemPrompt = resume
+    ? [
+        styledSystemPrompt,
+        "LOCAL APPLICATION LANGUAGE OVERRIDE: Write all application drafts in " +
+          getLocalDraftLanguage(job, resume.language) +
+          ".",
+        "Use the selected CV and candidate-approved achievements explicitly listed in the outreach task as the sources for career facts. Ignore older draft claims, tailored job fields, and conflicting CV details in other messages or notes.",
+        resume.rule,
+        "Do not invent skills, employment, or contact information.",
+      ].join("\n")
+    : styledSystemPrompt;
   const jobSnapshot = buildJobSnapshot(job);
 
   if (!jobSnapshot.trim()) {

@@ -2,6 +2,14 @@
 
 This project uses strict operability and privacy defaults for server-side code.
 
+## Git and Windows delivery
+
+- `main` is the canonical development branch. Keep the Windows launcher, packaging scripts and candidate workflow in `main`; use short-lived work branches for changes. Do not fork the release configuration per version.
+- Every push to `main` (or manual run on `main`) produces a **candidate** from that exact Git SHA. Check the ZIP checksum, unpack it, and verify installation, migrations, first login and the agents endpoint with an empty database. Upload only successful candidates to Actions artifacts. This workflow must have read-only repository permissions and must not push, tag, publish a release or update any installation.
+- `windows` is the sole moving branch for the latest **published Windows release**. Do not advance it for an unapproved candidate. Each published release has a fixed tag such as `windows-v0.14.0.1` on the tested SHA. Never reuse or move a published tag; make a new version for a fix. Do not create a branch per release.
+- Release promotion is manual and requires explicit approval. Test migration on a copy of the previous release's database before publishing. Promote the exact successful candidate, not whatever is now at the tip of `main`. Attach the same ZIP and SHA-256 to a GitHub Release draft, verify them, publish, and then advance `windows` to that SHA. If promotion fails, leave the last published version available and report the failure.
+- Never package model weights, downloaded dependencies, databases, résumés, tokens, mail configuration or compiled caches. Deliver source code, the lockfile and bootstrap/configuration files; installation fetches dependencies and models. Do not auto-update installed copies on push. Back up the database before migration testing; a rollback may require both the previous application and its matching database backup.
+
 ## API Response Contract
 
 For all `/api/*` routes, return:
@@ -139,3 +147,8 @@ In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the re
 
 If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
 <!-- CODEGRAPH_END -->
+## Local Windows development
+
+For local JobOps changes, read [LOCAL-PLAN.md](LOCAL-PLAN.md) before starting.
+Use one branch per feature and update the handoff before leaving it.
+For clearly specified, independent JobOps tasks, use up to two concurrent project workers in separate branches after a clean checkpoint. Read LOCAL-CONTRACTS.md first. Use jobops_builder for implementation and jobops_verifier for independent fixtures. Default to gpt-6-luna with low reasoning for routine work. Use gpt-6.2-sol with medium reasoning for complex state, concurrency or unresolved failures. The coordinator owns contract design, review, combined CI, dry-run and merges. No production delivery in tests.

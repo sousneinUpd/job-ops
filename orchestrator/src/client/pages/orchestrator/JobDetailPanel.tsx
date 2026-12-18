@@ -125,6 +125,174 @@ const tabCopy: Record<
   },
 };
 
+function OutreachDraft({
+  jobId,
+  title,
+  onSent,
+}: {
+  jobId: string;
+  title: string;
+  onSent: () => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let ignore = false;
+    void api
+      .getJobNotes(jobId)
+      .then((notes) => {
+        if (ignore) return;
+        const savedDraft = notes.find(
+          (note) => note.title === "Автоотклик: черновик",
+        );
+        if (savedDraft) setDraft((current) => current || savedDraft.content);
+        const verified = notes
+          .filter((note) =>
+            /^(?:Проверка контактов HR|Рабочий контакт HR)/u.test(note.title),
+          )
+          .map((note) => note.content)
+          .join("\n");
+        const address = verified.match(
+          /(?:^|[\s:])([\w.+-]+@[\w.-]+\.[a-z]{2,})(?=$|[\s.,;])/im,
+        )?.[1];
+        const telegramHandle = verified.match(
+          /^\s*(?:Telegram|Телеграм|ТГ)\s*:\s*@([a-z0-9_]{5,32})\s*$/im,
+        )?.[1];
+        if (address) setEmail((current) => current || address);
+        if (telegramHandle) setUsername((current) => current || telegramHandle);
+      })
+      .catch(() => {
+        if (!ignore)
+          showErrorToast(null, "Не удалось загрузить сохранённые контакты");
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [jobId]);
+
+  const handle = username.trim().replace(/^@/, "");
+  const telegram = /^[a-z0-9_]{5,32}$/i.test(handle)
+    ? "tg://resolve?domain=" + handle + "&text=" + encodeURIComponent(draft)
+    : null;
+  const address = email.trim();
+  const mail = /^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(address)
+    ? "mailto:" +
+      address +
+      "?subject=" +
+      encodeURIComponent(title) +
+      "&body=" +
+      encodeURIComponent(draft)
+    : null;
+
+  return (
+    <div className="space-y-2">
+      <Button
+        size="sm"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            const result = await api.queueJobOutreach(jobId, Boolean(draft));
+            setDraft(result.draft);
+            toast.success("Черновик сохранён в заметках вакансии");
+          } catch (error) {
+            showErrorToast(error, "Не удалось подготовить отклик");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy
+          ? "Codex готовит черновик…"
+          : draft
+            ? "Переписать черновик"
+            : "Apply · подготовить прямой отклик"}
+      </Button>
+      {draft && (
+        <div className="space-y-2 rounded-md border border-border p-3">
+          <textarea
+            aria-label="Черновик отклика"
+            className="min-h-28 w-full bg-transparent text-sm"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <div className="flex flex-wrap gap-2">
+            <input
+              aria-label="Рабочий Telegram HR"
+              placeholder="@username"
+              className="rounded border border-border bg-transparent p-1 text-sm"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+            />
+            <input
+              aria-label="Рабочий email HR"
+              placeholder="email HR"
+              className="rounded border border-border bg-transparent p-1 text-sm"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {telegram && (
+              <Button asChild size="sm" variant="outline">
+                <a href={telegram} rel="noreferrer">
+                  Открыть черновик в Telegram
+                </a>
+              </Button>
+            )}
+            {mail && (
+              <Button
+                size="sm"
+                disabled={busy || !draft.trim()}
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      "Отправить письмо на " + address + " с выбранным CV?",
+                    )
+                  )
+                    return;
+                  setBusy(true);
+                  try {
+                    await api.sendJobGmail(jobId, {
+                      to: address,
+                      subject: title,
+                      body: draft,
+                    });
+                    toast.success(
+                      "Gmail подтвердил отправку. Вакансия отмечена Applied.",
+                    );
+                    onSent();
+                  } catch (error) {
+                    showErrorToast(error, "Gmail не подтвердил отправку");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Отправить через Gmail с CV
+              </Button>
+            )}
+            {mail && (
+              <Button asChild size="sm" variant="outline">
+                <a href={mail}>Открыть черновик письма</a>
+              </Button>
+            )}
+          </div>
+          {(telegram || mail) && (
+            <p className="text-xs text-muted-foreground">
+              После отправки отметьте Mark Applied. В почтовом клиенте
+              прикрепите нужное CV.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const InspectorTabsList: React.FC<{
   inspectorTab: InspectorTab;
   disabled?: boolean;
@@ -448,8 +616,11 @@ export const JobDetailPanel: React.FC<JobDetailPanelProps> = ({
     }
   }, [handleJobMoved, onJobUpdated, selectedJob]);
 
+  const isHeadHunter = selectedJob?.source === "headhunter";
+  const canMarkApplied =
+    selectedJob?.status === "ready" || selectedJob?.status === "discovered";
   const handleMarkApplied = useCallback(async () => {
-    if (!selectedJob || selectedJob.status !== "ready") return;
+    if (!selectedJob || !canMarkApplied) return;
     try {
       setIsApplying(true);
       await markAsAppliedMutation.mutateAsync(selectedJob.id);
@@ -469,7 +640,13 @@ export const JobDetailPanel: React.FC<JobDetailPanelProps> = ({
     } finally {
       setIsApplying(false);
     }
-  }, [handleJobMoved, markAsAppliedMutation, onJobUpdated, selectedJob]);
+  }, [
+    canMarkApplied,
+    handleJobMoved,
+    markAsAppliedMutation,
+    onJobUpdated,
+    selectedJob,
+  ]);
 
   const handlePrimaryAction = useCallback(async () => {
     if (!selectedJob) return;
@@ -853,6 +1030,12 @@ export const JobDetailPanel: React.FC<JobDetailPanelProps> = ({
           )}
 
           <JobBriefPane job={selectedJob} />
+          {isHeadHunter && (
+            <p className="text-sm text-muted-foreground">
+              В ленте hh.ru есть основные данные. Полный текст можно открыть
+              через View job и сохранить в карточке через Edit.
+            </p>
+          )}
           <JobDescriptionPanel
             description={selectedJob.jobDescription}
             jobUrl={selectedJob.jobUrl}
@@ -871,6 +1054,38 @@ export const JobDetailPanel: React.FC<JobDetailPanelProps> = ({
 
         <TabsContent value="apply">
           <div className="space-y-5">
+            {(selectedJob.status === "discovered" ||
+              selectedJob.status === "ready") && (
+              <OutreachDraft
+                key={selectedJob.id}
+                jobId={selectedJob.id}
+                title={selectedJob.title}
+                onSent={() => {
+                  void onJobUpdated();
+                }}
+              />
+            )}
+            {selectedJob.id === "1506eb82-0dfa-4b71-bbfd-96f66e8d573c" && (
+              <div className="space-y-2 rounded-md border border-border p-3">
+                <p className="text-sm">
+                  Елена Шмидт · подбор персонала МТС Юрент
+                </p>
+                <Button asChild size="sm">
+                  <a
+                    href={
+                      "mailto:e.schmidt@urent.ru?subject=%D0%9E%D1%82%D0%BA%D0%BB%D0%B8%D0%BA%20%D0%BD%D0%B0%20Android-%D1%80%D0%B0%D0%B7%D1%80%D0%B0%D0%B1%D0%BE%D1%82%D1%87%D0%B8%D0%BA%D0%B0%20%D0%B2%20%D0%AE%D1%80%D0%B5%D0%BD%D1%82%D0%B5&body=%D0%95%D0%BB%D0%B5%D0%BD%D0%B0%2C%20%D0%B7%D0%B4%D1%80%D0%B0%D0%B2%D1%81%D1%82%D0%B2%D1%83%D0%B9%D1%82%D0%B5%21%0A%0A%D0%9C%D0%B5%D0%BD%D1%8F%20%D0%B7%D0%B0%D0%B8%D0%BD%D1%82%D0%B5%D1%80%D0%B5%D1%81%D0%BE%D0%B2%D0%B0%D0%BB%D0%B0%20%D0%B2%D0%B0%D0%BA%D0%B0%D0%BD%D1%81%D0%B8%D1%8F%20Android-%D1%80%D0%B0%D0%B7%D1%80%D0%B0%D0%B1%D0%BE%D1%82%D1%87%D0%B8%D0%BA%D0%B0%20%D0%B2%20%D0%BA%D0%BE%D0%BC%D0%B0%D0%BD%D0%B4%D0%B5%20%D0%BE%D0%BF%D0%B5%D1%80%D0%B0%D1%86%D0%B8%D0%BE%D0%BD%D0%BD%D0%BE%D0%B3%D0%BE%20%D0%BF%D1%80%D0%B8%D0%BB%D0%BE%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F%20%D0%AE%D1%80%D0%B5%D0%BD%D1%82%D0%B0.%20%D0%A3%20%D0%BC%D0%B5%D0%BD%D1%8F%20%D0%BE%D0%BA%D0%BE%D0%BB%D0%BE%20%D1%81%D0%B5%D0%BC%D0%B8%20%D0%BB%D0%B5%D1%82%20%D0%BE%D0%BF%D1%8B%D1%82%D0%B0%20%D0%B2%20Android%2FKotlin.%20%D0%9E%D1%81%D0%BE%D0%B1%D0%B5%D0%BD%D0%BD%D0%BE%20%D0%B8%D0%BD%D1%82%D0%B5%D1%80%D0%B5%D1%81%D0%BD%D1%8B%20%D0%B7%D0%B0%D0%B4%D0%B0%D1%87%D0%B8%20%D0%BF%D0%BE%20Kotlin%20Multiplatform%20%D0%B8%20Jetpack%20Compose.%20%D0%A0%D0%B0%D1%81%D1%81%D0%BC%D0%B0%D1%82%D1%80%D0%B8%D0%B2%D0%B0%D1%8E%20%D1%83%D0%B4%D0%B0%D0%BB%D1%91%D0%BD%D0%BD%D1%83%D1%8E%20%D1%80%D0%B0%D0%B1%D0%BE%D1%82%D1%83%20%D0%B8%20%D0%BC%D0%BE%D0%B3%D1%83%20%D0%BF%D1%80%D0%B8%D1%81%D1%82%D1%83%D0%BF%D0%B8%D1%82%D1%8C%20%D1%81%D1%80%D0%B0%D0%B7%D1%83.%0A%0A%D0%9F%D0%BE%D0%B4%D1%81%D0%BA%D0%B0%D0%B6%D0%B8%D1%82%D0%B5%2C%20%D0%BF%D0%BE%D0%B6%D0%B0%D0%BB%D1%83%D0%B9%D1%81%D1%82%D0%B0%2C%20%D0%BA%D1%82%D0%BE%20%D0%B2%D0%B5%D0%B4%D1%91%D1%82%20%D1%8D%D1%82%D1%83%20%D0%BF%D0%BE%D0%B7%D0%B8%D1%86%D0%B8%D1%8E%3F%20%D0%91%D1%83%D0%B4%D1%83%20%D1%80%D0%B0%D0%B4%20%D0%BE%D0%B1%D1%81%D1%83%D0%B4%D0%B8%D1%82%D1%8C%20%D0%B7%D0%B0%D0%B4%D0%B0%D1%87%D0%B8%20%D0%BA%D0%BE%D0%BC%D0%B0%D0%BD%D0%B4%D1%8B.%0A%0A%D0%92%D0%BB%D0%B0%D0%B4%D0%B8%D0%BC%D0%B8%D1%80%20%D0%93%D0%BE%D0%BB%D1%8B%D1%88%D0%B5%D0%B2"
+                    }
+                    rel="noreferrer"
+                  >
+                    Открыть черновик письма HR
+                  </a>
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  Прикрепите русское CV перед отправкой. Готовый .eml с CV также
+                  сохранён в папке проекта.
+                </p>
+              </div>
+            )}
             {isStalePdf && (
               <div className="flex items-start gap-2 rounded-md border border-amber-200/70 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-100">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -959,7 +1174,7 @@ export const JobDetailPanel: React.FC<JobDetailPanelProps> = ({
                 className={cn(markAppliedIsPrimary && activeApplyCtaClassName)}
                 size="sm"
                 onClick={() => void handleMarkApplied()}
-                disabled={selectedJob.status !== "ready" || primaryBusy}
+                disabled={!canMarkApplied || primaryBusy}
               >
                 {isApplying ? (
                   <Loader2 className="size-3.5 animate-spin" />

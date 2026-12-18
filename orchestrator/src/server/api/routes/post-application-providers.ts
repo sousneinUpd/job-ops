@@ -41,7 +41,8 @@ const oauthExchangeBodySchema = z.object({
 
 export const postApplicationProvidersRouter = Router();
 
-const GMAIL_OAUTH_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const GMAIL_OAUTH_SCOPE =
+  "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send";
 const oauthStateStore = new Map<
   string,
   {

@@ -73,32 +73,18 @@ const BoardCardFrame: React.FC<{
 );
 
 const InteractiveBoardCard: React.FC<
-  Omit<InProgressBoardCardProps, "onLogEvent" | "onDragStart" | "onDragEnd">
+  Omit<InProgressBoardCardProps, "onDragStart" | "onDragEnd">
 > = (props) => {
-  const [lastAction, setLastAction] = React.useState<string | null>(null);
-
   return (
-    <div className="space-y-2">
-      <InProgressBoardCard
-        {...props}
-        onDragStart={noopDrag}
-        onDragEnd={noopDrag}
-        onLogEvent={() =>
-          setLastAction(`Log event · ${props.job.title} (${props.stage})`)
-        }
-      />
-      {lastAction ? (
-        <p className="rounded-md border border-border/60 bg-muted/30 px-2 py-1.5 text-[11px] text-muted-foreground">
-          {lastAction}
-        </p>
-      ) : null}
-    </div>
+    <InProgressBoardCard
+      {...props}
+      onDragStart={noopDrag}
+      onDragEnd={noopDrag}
+    />
   );
 };
-
 const baseCardProps = {
   job: makeJob(),
-  stage: "recruiter_screen" as const,
   latestEventAt: LATEST_EVENT_AT,
   jobPageLinkState: JOB_PAGE_LINK_STATE,
   isMoving: false,
@@ -122,7 +108,6 @@ export const TechnicalInterview: Story = () => (
   <BoardCardFrame label="Technical interview accent">
     <InteractiveBoardCard
       {...baseCardProps}
-      stage="technical_interview"
       cardClassName={cardAccentClass("technical_interview")}
     />
   </BoardCardFrame>
@@ -133,7 +118,6 @@ export const FinalRound: Story = () => (
   <BoardCardFrame label="Final round accent">
     <InteractiveBoardCard
       {...baseCardProps}
-      stage="onsite"
       cardClassName={cardAccentClass("onsite")}
     />
   </BoardCardFrame>
@@ -144,7 +128,6 @@ export const Offer: Story = () => (
   <BoardCardFrame label="Offer accent">
     <InteractiveBoardCard
       {...baseCardProps}
-      stage="offer"
       job={makeJob({ title: "Staff Platform Engineer" })}
       cardClassName={cardAccentClass("offer")}
     />
@@ -156,7 +139,6 @@ export const ClosedRejected: Story = () => (
   <BoardCardFrame label="Closed · rejected (log event disabled)">
     <InteractiveBoardCard
       {...baseCardProps}
-      stage="closed"
       job={makeJob({ outcome: "rejected" })}
     />
   </BoardCardFrame>
@@ -167,7 +149,6 @@ export const ClosedWithdrawn: Story = () => (
   <BoardCardFrame label="Closed · withdrawn (log event disabled)">
     <InteractiveBoardCard
       {...baseCardProps}
-      stage="closed"
       job={makeJob({
         title: "Product Designer",
         employer: "Northwind",
@@ -210,21 +191,18 @@ export const AllStates: Story = () => (
     <BoardCardFrame label="Technical interview">
       <InteractiveBoardCard
         {...baseCardProps}
-        stage="technical_interview"
         cardClassName={cardAccentClass("technical_interview")}
       />
     </BoardCardFrame>
     <BoardCardFrame label="Offer">
       <InteractiveBoardCard
         {...baseCardProps}
-        stage="offer"
         cardClassName={cardAccentClass("offer")}
       />
     </BoardCardFrame>
     <BoardCardFrame label="Closed">
       <InteractiveBoardCard
         {...baseCardProps}
-        stage="closed"
         job={makeJob({ outcome: "rejected" })}
       />
     </BoardCardFrame>

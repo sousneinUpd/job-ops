@@ -97,3 +97,6 @@ curl -X POST "http://localhost:3001/api/jobs/<jobId>/stage-events" \
 - [Overview](/docs/next/features/overview)
 - [Orchestrator](/docs/next/features/orchestrator)
 - [Post-Application Tracking](/docs/next/features/post-application-tracking)
+## Actions on the job page
+
+Open a job from the board to see **Edit details**, **View job description** and **Copy job info** directly under Actions. Use **Upload PDF** for a new file, or **Replace PDF** to update an existing one. View and download appear once a file is available. Jobs in Discovered or Ready also show **Recalculate match**.

@@ -7,7 +7,6 @@ import {
   Edit2,
   ExternalLink,
   FileText,
-  MoreHorizontal,
   PlusCircle,
   RefreshCcw,
   Sparkles,
@@ -18,13 +17,6 @@ import type React from "react";
 import { TooltipWhenDisabled } from "@/client/components/TooltipWhenDisabled";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { formatTimestamp } from "@/lib/utils";
 
 type JobPageRightSidebarProps = {
@@ -55,7 +47,6 @@ type JobPageRightSidebarProps = {
   onViewJobDescription: () => void;
   onCopyJobInfo: () => void;
   onRescore: () => void;
-  onCheckSponsor: () => void;
 };
 
 export const JobPageRightSidebar: React.FC<JobPageRightSidebarProps> = ({
@@ -86,7 +77,6 @@ export const JobPageRightSidebar: React.FC<JobPageRightSidebarProps> = ({
   onViewJobDescription,
   onCopyJobInfo,
   onRescore,
-  onCheckSponsor,
 }) => (
   <aside className="space-y-4 xl:sticky xl:top-5">
     <section className="rounded-xl border border-border/50 bg-card/85 p-3">
@@ -178,6 +168,18 @@ export const JobPageRightSidebar: React.FC<JobPageRightSidebarProps> = ({
           </TooltipWhenDisabled>
         )}
 
+        {job.pdfPath && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-9 w-full justify-start"
+            onClick={onDownloadPdf}
+            disabled={pdfActionsDisabled}
+          >
+            <Download className="mr-1.5 h-3.5 w-3.5" />
+            {pdfDownloadLabel}
+          </Button>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -219,69 +221,47 @@ export const JobPageRightSidebar: React.FC<JobPageRightSidebarProps> = ({
           </Button>
         )}
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
+        <div className="space-y-2 border-t border-border/60 pt-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 w-full justify-start"
+            onClick={onOpenEditDetails}
+          >
+            <Edit2 className="mr-1.5 h-3.5 w-3.5" />
+            Edit details
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 w-full justify-start"
+            onClick={onViewJobDescription}
+          >
+            <FileText className="mr-1.5 h-3.5 w-3.5" />
+            View job description
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 w-full justify-start"
+            onClick={onCopyJobInfo}
+          >
+            <Copy className="mr-1.5 h-3.5 w-3.5" />
+            Copy job info
+          </Button>
+          {(isReady || isDiscovered) && (
             <Button
+              variant="outline"
               size="sm"
-              variant="ghost"
-              className="h-9 w-full justify-start text-muted-foreground"
+              className="h-9 w-full justify-start"
+              onClick={onRescore}
+              disabled={isBusy}
             >
-              <MoreHorizontal className="mr-1.5 h-3.5 w-3.5" />
-              More actions
+              <RefreshCcw className="mr-1.5 h-3.5 w-3.5" />
+              Recalculate match
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={onOpenEditDetails}>
-              <Edit2 className="mr-2 h-4 w-4" />
-              Edit details
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onViewJobDescription}>
-              <Edit2 className="mr-2 h-4 w-4" />
-              View job description
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onCopyJobInfo}>
-              <Copy className="mr-2 h-4 w-4" />
-              Copy job info
-            </DropdownMenuItem>
-            {(isReady || isDiscovered) && (
-              <DropdownMenuItem onSelect={onRescore}>
-                <RefreshCcw className="mr-2 h-4 w-4" />
-                Recalculate match
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onUploadPdf} disabled={isUploadingPdf}>
-              <Upload className="mr-2 h-4 w-4" />
-              {isUploadingPdf
-                ? "Uploading PDF..."
-                : job.pdfPath
-                  ? "Replace PDF"
-                  : "Upload PDF"}
-            </DropdownMenuItem>
-            {job.pdfPath && (
-              <>
-                <DropdownMenuItem
-                  onSelect={onViewPdf}
-                  disabled={pdfActionsDisabled}
-                >
-                  <ExternalLink className="mr-2 h-4 w-4" />
-                  {pdfViewLabel}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={onDownloadPdf}
-                  disabled={pdfActionsDisabled}
-                >
-                  <Download className="mr-2 h-4 w-4" />
-                  {pdfDownloadLabel}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuItem onSelect={onCheckSponsor}>
-              Check sponsorship status
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+          )}
+        </div>
       </div>
     </section>
 

@@ -56,7 +56,10 @@ function renderCallback(search: string) {
       <Routes>
         <Route path="/sso/callback/:provider" element={<SsoCallbackPage />} />
         <Route path="/jobs/all" element={<div>all-jobs-page</div>} />
-        <Route path="/jobs/ready" element={<div>ready-page</div>} />
+        <Route
+          path="/applications/in-progress"
+          element={<div>board-page</div>}
+        />
         <Route path="/settings" element={<div>settings-page</div>} />
         <Route path="/sign-in" element={<div>sign-in-page</div>} />
       </Routes>
@@ -110,7 +113,7 @@ describe("SsoCallbackPage", () => {
     renderCallback("?code=secret-code&state=state-1");
 
     await waitFor(() => {
-      expect(screen.getByText("ready-page")).toBeInTheDocument();
+      expect(screen.getByText("board-page")).toBeInTheDocument();
     });
   });
 

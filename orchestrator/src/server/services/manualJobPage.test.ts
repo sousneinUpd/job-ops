@@ -10,7 +10,7 @@ import {
   getGlobalDispatcher,
   Response,
 } from "undici";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchManualJobPage } from "./manualJobPage";
 
 vi.mock("node:dns", () => ({ lookup: vi.fn<LookupFunction>() }));
@@ -81,7 +81,10 @@ describe("manual job page fetch", () => {
     );
     expect(fetch).toHaveBeenCalledWith(
       new URL(url),
-      expect.objectContaining({ redirect: "manual", signal }),
+      expect.objectContaining({
+        redirect: "manual",
+        signal: expect.any(AbortSignal),
+      }),
     );
   });
 
@@ -215,6 +218,143 @@ describe("manual job page fetch", () => {
       code: "UPSTREAM_ERROR",
       message: expect.stringContaining("blocks automated fetch"),
       details: { upstreamStatus: 403 },
+    });
+  });
+
+  describe("bounded retries", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      408, 429, 500, 502, 503, 504,
+    ])("backs off on HTTP %i and a network failure", async (status) => {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(new Response(null, { status }))
+        .mockRejectedValueOnce(new TypeError("fetch failed"))
+        .mockResolvedValueOnce(new Response("Public job"));
+      const result = fetchManualJobPage(url, signal);
+      await vi.advanceTimersByTimeAsync(299);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toBe("Public job");
+      expect(Agent).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([
+      "2",
+      "Thu, 01 Jan 2026 00:00:02 GMT",
+    ])("honors Retry-After %s", async (value) => {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(
+          new Response(null, {
+            status: 429,
+            headers: { "retry-after": value },
+          }),
+        )
+        .mockResolvedValueOnce(new Response("Public job"));
+      const result = fetchManualJobPage(url, signal);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toBe("Public job");
+    });
+
+    it("does not shorten a server delay beyond the deadline", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(null, { status: 503, headers: { "retry-after": "60" } }),
+      );
+      await expect(fetchManualJobPage(url, signal)).rejects.toMatchObject({
+        details: { upstreamStatus: 503 },
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("aborts pending attempts within the shared deadline", async () => {
+      vi.mocked(fetch).mockImplementation(
+        (_input, options) =>
+          new Promise((_resolve, reject) => {
+            options?.signal?.addEventListener("abort", () =>
+              reject(new Error("timeout")),
+            );
+          }),
+      );
+      const result = expect(
+        fetchManualJobPage(url, signal),
+      ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+      await vi.advanceTimersByTimeAsync(5300);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(8700);
+      await result;
+      expect(fetch).toHaveBeenCalledTimes(3);
+    });
+
+    it("honors cancellation during backoff", async () => {
+      const controller = new AbortController();
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(null, { status: 503 }),
+      );
+      const result = fetchManualJobPage(url, controller.signal);
+      await vi.advanceTimersByTimeAsync(100);
+      controller.abort();
+      await expect(result).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      401, 403, 404, 410, 501, 505,
+    ])("stops on HTTP %i", async (status) => {
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status }));
+      await expect(fetchManualJobPage(url, signal)).rejects.toMatchObject({
+        details: { upstreamStatus: status },
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      "html",
+      "contacts",
+    ] as const)("stops at a browser challenge for %s", async (format) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response("<main>Проверка браузера</main>"),
+      );
+      await expect(
+        fetchManualJobPage(url, signal, format),
+      ).rejects.toMatchObject({ code: "UNPROCESSABLE_ENTITY" });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("preserves partial contact pages and JSON", async () => {
+      const loading = "<main>Загрузка…</main>";
+      const json = JSON.stringify({ content: loading });
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(new Response(loading))
+        .mockResolvedValueOnce(new Response(json));
+      await expect(fetchManualJobPage(url, signal, "contacts")).resolves.toBe(
+        loading,
+      );
+      await expect(fetchManualJobPage(url, signal, "json")).resolves.toBe(json);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("suggests manual input after three loading pages", async () => {
+      vi.mocked(fetch).mockImplementation(
+        async () => new Response("<main>Загрузка…</main>"),
+      );
+      const result = expect(
+        fetchManualJobPage(url, signal),
+      ).rejects.toMatchObject({
+        code: "UNPROCESSABLE_ENTITY",
+        message: expect.stringMatching(/JavaScript.*вручную/),
+      });
+      await vi.advanceTimersByTimeAsync(900);
+      await result;
+      expect(fetch).toHaveBeenCalledTimes(3);
     });
   });
 

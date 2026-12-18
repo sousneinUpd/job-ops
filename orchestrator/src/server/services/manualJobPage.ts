@@ -9,6 +9,11 @@ import {
 } from "@infra/errors";
 import { Agent, buildConnector, fetch, getGlobalDispatcher } from "undici";
 
+import { pageState } from "./page-state";
+
+const MAX_ATTEMPTS = 3;
+const ATTEMPT_MS = 5000;
+const TOTAL_MS = 14000;
 const MAX_REDIRECTS = 5;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -87,10 +92,83 @@ function buildFetchFailureMessage(status: number): string {
   return "Couldn't fetch this URL automatically. Paste the job description manually.";
 }
 
+type PageFormat = "html" | "json" | "contacts";
+const TRANSIENT_NETWORK_CODES = new Set([
+  "EAI_AGAIN",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+type Retry = { error: AppError; retryAfterMs?: number };
+
+function retryAfterMs(value: string | null) {
+  if (!value) return 0;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
+}
+
+function waitForRetry(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(requestTimeout());
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) cancel();
+  });
+}
+
 export async function fetchManualJobPage(
   inputUrl: string,
   signal: AbortSignal,
-) {
+  format: PageFormat = "html",
+): Promise<string> {
+  const deadline = Date.now() + TOTAL_MS;
+  for (let attempt = 1; ; attempt++) {
+    const remaining = deadline - Date.now();
+    if (signal.aborted || remaining <= 0) throw requestTimeout();
+    const timeout = new AbortController();
+    const timer = setTimeout(
+      () => timeout.abort(),
+      Math.min(remaining, ATTEMPT_MS),
+    );
+    let result: string | Retry;
+    try {
+      result = await fetchAttempt(
+        inputUrl,
+        AbortSignal.any([signal, timeout.signal]),
+        format,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+    if (signal.aborted || Date.now() >= deadline) throw requestTimeout();
+    if (typeof result === "string") return result;
+    const delay = Math.max(300 * 2 ** (attempt - 1), result.retryAfterMs ?? 0);
+    if (attempt >= MAX_ATTEMPTS || Date.now() + delay >= deadline)
+      throw result.error;
+    await waitForRetry(delay, signal);
+  }
+}
+
+async function fetchAttempt(
+  inputUrl: string,
+  signal: AbortSignal,
+  format: PageFormat,
+): Promise<string | Retry> {
   // A proxy can resolve the destination independently of our socket lookup.
   if (getGlobalDispatcher().constructor.name === "EnvHttpProxyAgent") {
     throw serviceUnavailable(
@@ -136,7 +214,9 @@ export async function fetchManualJobPage(
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
           Accept:
-            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            format === "json"
+              ? "application/json"
+              : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         },
       });
 
@@ -153,9 +233,23 @@ export async function fetchManualJobPage(
       }
 
       if (!response.ok) {
-        throw upstreamError(buildFetchFailureMessage(response.status), {
+        const error = upstreamError(buildFetchFailureMessage(response.status), {
           upstreamStatus: response.status,
         });
+        if (
+          response.status === 408 ||
+          response.status === 429 ||
+          (response.status >= 500 &&
+            response.status <= 599 &&
+            response.status !== 501 &&
+            response.status !== 505)
+        ) {
+          return {
+            error,
+            retryAfterMs: retryAfterMs(response.headers.get("retry-after")),
+          };
+        }
+        throw error;
       }
 
       const chunks: Uint8Array[] = [];
@@ -169,15 +263,36 @@ export async function fetchManualJobPage(
         }
         chunks.push(chunk);
       }
-      return Buffer.concat(chunks, bytes).toString("utf8");
+      const body = Buffer.concat(chunks, bytes).toString("utf8");
+      if (format === "json") return body;
+      switch (pageState(body)) {
+        case "ready":
+          return body;
+        case "blocked":
+          throw unprocessableEntity(
+            "Сайт ограничил доступ. Откройте вакансию в браузере и вставьте описание вручную.",
+          );
+        case "loading":
+          if (format === "contacts") return body;
+          return {
+            error: unprocessableEntity(
+              "Описание не загрузилось. Возможно, сайт требует JavaScript. Откройте вакансию в браузере и вставьте описание вручную.",
+            ),
+          };
+      }
     }
   } catch (error) {
-    if (signal.aborted) throw requestTimeout();
+    if (signal.aborted) return { error: requestTimeout() };
     if (error instanceof AppError) throw error;
     if (error instanceof Error && error.cause instanceof AppError) {
       throw error.cause;
     }
-    throw upstreamError(buildFetchFailureMessage(0));
+    const failure = upstreamError(buildFetchFailureMessage(0));
+    const cause = error instanceof Error ? (error.cause ?? error) : error;
+    if (cause && typeof cause === "object" && "code" in cause) {
+      if (!TRANSIENT_NETWORK_CODES.has(String(cause.code))) throw failure;
+    }
+    return { error: failure };
   } finally {
     await dispatcher.destroy();
   }

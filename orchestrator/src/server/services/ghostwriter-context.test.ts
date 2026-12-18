@@ -1,18 +1,25 @@
 import type { AppError } from "@infra/errors";
+import { runWithRequestContext } from "@infra/request-context";
 import { createJob } from "@shared/testing/factories";
 import JSZip from "jszip";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { buildJobChatPromptContext } from "./ghostwriter-context";
+import {
+  buildJobChatPromptContext,
+  chooseLocalApplicationResume,
+} from "./ghostwriter-context";
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
+  readFile: vi.fn(),
 }));
 
 vi.mock("node:fs/promises", () => ({
   default: {
     open: mocks.open,
+    readFile: mocks.readFile,
   },
   open: mocks.open,
+  readFile: mocks.readFile,
 }));
 
 vi.mock("pdf-parse", () => ({
@@ -113,6 +120,60 @@ describe("buildJobChatPromptContext", () => {
       summaryMaxWords: null,
       maxKeywordsPerSkill: null,
     });
+  });
+
+  it.each([
+    ["headhunter", "Moscow", "Android-разработчик", "ru.pdf", "Russian"],
+    ["headhunter", "Moscow", "Android Developer", "ru.pdf", "English"],
+    ["manual", "Berlin", "Android Developer", "en.pdf", "English"],
+  ] as const)("selects the CV and draft language for %s", async (source, location, title, path, language) => {
+    vi.stubEnv("JOBOPS_LOCAL_CV_USERNAME", "candidate");
+    vi.stubEnv("JOBOPS_LOCAL_RU_CV", "ru.pdf");
+    vi.stubEnv("JOBOPS_LOCAL_EN_CV", "en.pdf");
+    vi.mocked(getJobById).mockResolvedValue(
+      createJob({ source, location, title, jobDescription: "" }),
+    );
+    mocks.readFile.mockResolvedValue(Buffer.from("%PDF-1.4"));
+    vi.mocked(pdfParse).mockResolvedValue(
+      makePdfParseResult("Android Kotlin test@example.com"),
+    );
+    try {
+      const result = await runWithRequestContext(
+        { username: "candidate" },
+        () => buildJobChatPromptContext("job-local"),
+      );
+      expect(mocks.readFile).toHaveBeenCalledWith(path);
+      expect(result.systemPrompt).toContain(
+        "Write all application drafts in " + language,
+      );
+      expect(result.profileSnapshot).toContain("Android Kotlin");
+      expect(result.profileSnapshot).not.toContain("test@example.com");
+      expect(getProfile).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not expose local résumé files to a different username", () => {
+    vi.stubEnv("JOBOPS_LOCAL_CV_USERNAME", "candidate");
+    vi.stubEnv("JOBOPS_LOCAL_RU_CV", "ru.pdf");
+    vi.stubEnv("JOBOPS_LOCAL_EN_CV", "en.pdf");
+    try {
+      const job = createJob({ source: "headhunter" });
+      expect(
+        runWithRequestContext({ username: "other" }, () =>
+          chooseLocalApplicationResume(job),
+        ),
+      ).toBeUndefined();
+      vi.stubEnv("JOBOPS_LOCAL_CV_USERNAME", "");
+      expect(
+        runWithRequestContext({ username: "candidate" }, () =>
+          chooseLocalApplicationResume(job),
+        ),
+      ).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("builds context with style directives and snapshots", async () => {

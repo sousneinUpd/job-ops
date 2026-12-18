@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn, formatTimestamp, formatTimestampWithTime } from "@/lib/utils";
 
 const stageIcons: Record<ApplicationStage, React.ReactNode> = {
+  created: <FileText className="h-4 w-4" />,
   applied: <CheckCircle2 className="h-4 w-4" />,
   recruiter_screen: <PhoneCall className="h-4 w-4" />,
   assessment: <FileText className="h-4 w-4" />,

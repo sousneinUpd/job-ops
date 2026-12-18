@@ -4,10 +4,13 @@ import { logger } from "@infra/logger";
 import { processJob } from "@server/pipeline/index";
 import * as jobsRepo from "@server/repositories/jobs";
 import { getSetting } from "@server/repositories/settings";
+import { readErtelecom } from "@server/services/ertelecom";
+import { parseVacancy } from "@server/services/interview-research";
 import { inferManualJobDetails } from "@server/services/manualJob";
 import { fetchManualJobPage } from "@server/services/manualJobPage";
 import { getProfile } from "@server/services/profile";
 import { scoreJobSuitability } from "@server/services/scorer";
+import { readableText } from "@server/services/vacancy-text";
 import { settingsRegistry } from "@shared/settings-registry";
 import { type Request, type Response, Router } from "express";
 import { JSDOM, VirtualConsole } from "jsdom";
@@ -124,7 +127,37 @@ manualJobsRouter.post("/fetch", async (req: Request, res: Response) => {
       );
     }
 
+    const er = await readErtelecom(new URL(input.url), controller.signal);
+    if (er) {
+      ok(res, {
+        url: input.url,
+        content: [er.title, er.company, er.description]
+          .join("\n")
+          .slice(0, 40000),
+      });
+      return;
+    }
     const html = await fetchManualJobPage(input.url, controller.signal);
+    if (html.includes("JobPosting") && html.includes("ld+json")) {
+      try {
+        const job = parseVacancy(html, true);
+        ok(res, {
+          url: input.url,
+          content: [job.title, job.company, job.description]
+            .filter(Boolean)
+            .join("\n")
+            .slice(0, 40000),
+        });
+        return;
+      } catch (e) {
+        if (e instanceof Error && e.message === "expired")
+          throw new AppError({
+            status: 422,
+            code: "UNPROCESSABLE_ENTITY",
+            message: "Вакансия закрыта.",
+          });
+      }
+    }
     const dom = new JSDOM(html, { virtualConsole: new VirtualConsole() });
     const document = dom.window.document;
 
@@ -176,7 +209,9 @@ manualJobsRouter.post("/fetch", async (req: Request, res: Response) => {
       ) || document.body;
 
     // Get text content
-    let textContent = mainContent?.textContent || "";
+    let textContent = readableText(
+      document.querySelector('[data-qa="vacancy-description"]') || mainContent,
+    );
 
     // Clean up whitespace
     textContent = textContent

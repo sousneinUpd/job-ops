@@ -317,7 +317,10 @@ describe("ApplicationsPerDayChart - Edge Cases", () => {
         />,
       );
 
-      expect(screen.getByText(/Last 7 days · 1,000 total/)).toBeInTheDocument();
+      const total = largeData.length.toLocaleString().replace(/\s+/g, " ");
+      expect(
+        screen.getByText(`Last 7 days · ${total} total`),
+      ).toBeInTheDocument();
       expect(screen.getByText("142.9")).toBeInTheDocument(); // 1000/7
     });
 

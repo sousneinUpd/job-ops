@@ -1,62 +1,21 @@
 import type { JobListItem, StageEvent } from "@shared/types";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { celebrateOffer } from "@/client/lib/celebrate";
+import { queryKeys } from "@/client/lib/queryKeys";
 import * as api from "../api";
+import * as core from "../api/core";
 import { renderWithQueryClient } from "../test/renderWithQueryClient";
 import { InProgressBoardPage } from "./InProgressBoardPage";
-
-vi.mock("@/components/ui/dropdown-menu", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@/components/ui/dropdown-menu")>();
-
-  return {
-    ...actual,
-    DropdownMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
-    DropdownMenuTrigger: ({ children }: { children: ReactNode }) => (
-      <>{children}</>
-    ),
-    DropdownMenuContent: ({ children }: { children: ReactNode }) => (
-      <div role="menu">{children}</div>
-    ),
-    DropdownMenuItem: ({
-      children,
-      onSelect,
-      disabled,
-    }: {
-      children: ReactNode;
-      onSelect?: () => void;
-      disabled?: boolean;
-    }) => (
-      <button
-        type="button"
-        role="menuitem"
-        disabled={disabled}
-        onClick={onSelect}
-      >
-        {children}
-      </button>
-    ),
-  };
-});
 
 const render = (ui: Parameters<typeof renderWithQueryClient>[0]) =>
   renderWithQueryClient(ui);
 
-const getBoardCardRoot = (cardTitle: HTMLElement): HTMLElement => {
-  const cardRoot = cardTitle.closest("div.rounded-lg");
-  if (!cardRoot) {
-    throw new Error("Board card root not found");
-  }
-  return cardRoot as HTMLElement;
-};
-
 vi.mock("../api", () => ({
   getJobs: vi.fn(),
-  getJobStageEvents: vi.fn(),
+  getBoardStages: vi.fn(),
   transitionJobStage: vi.fn(),
   updateJobStageEvent: vi.fn(),
   getAuthScopedStorageKey: (key: string) => key,
@@ -72,45 +31,6 @@ vi.mock("sonner", () => ({
     error: vi.fn(),
   },
 }));
-
-vi.mock("@client/components/LogEventModal", () => {
-  const { useState } = require("react");
-  return {
-    LogEventModal: ({ isOpen, onLog, onClose, jobTitle, employer }: any) => {
-      const [title, setTitle] = useState("Update");
-      const [stage, setStage] = useState("no_change");
-      return isOpen ? (
-        <div data-testid="log-event-modal">
-          <div>
-            Record a new update or stage change for {jobTitle} at {employer}.
-          </div>
-          <input
-            placeholder="e.g. Recruiter Screen"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <select
-            data-testid="mock-stage-select"
-            value={stage}
-            onChange={(e) => setStage(e.target.value)}
-          >
-            <option value="no_change">No Change</option>
-            <option value="offer">Offer</option>
-          </select>
-          <button
-            type="button"
-            onClick={() => onLog({ title, stage, date: "2026-06-12" })}
-          >
-            Log Event
-          </button>
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-        </div>
-      ) : null;
-    },
-  };
-});
 
 const makeJob = (overrides: Partial<JobListItem>): JobListItem => ({
   id: "job-1",
@@ -175,13 +95,303 @@ beforeEach(() => {
     },
     revision: "r1",
   } as Awaited<ReturnType<typeof api.getJobs>>);
-  vi.mocked(api.getJobStageEvents).mockResolvedValue([makeEvent({})]);
+  vi.mocked(api.getBoardStages).mockResolvedValue({
+    "job-1": {
+      stage: "recruiter_screen",
+      latestEventAt: makeEvent({}).occurredAt,
+      pending: false,
+    },
+  });
   vi.mocked(api.transitionJobStage).mockResolvedValue(
     makeEvent({ toStage: "offer", title: "Offer" }),
   );
 });
 
 describe("InProgressBoardPage", () => {
+  it("moves a company up after adding a less advanced vacancy without changing the displayed stage", async () => {
+    const jobs = [
+      makeJob({
+        id: "one",
+        employer: "Альфа",
+        title: "A SDK",
+        updatedAt: "2026-01-03T08:00:00Z",
+      }),
+      makeJob({
+        id: "two",
+        employer: "Бета",
+        title: "B SDK",
+        updatedAt: "2026-01-03T09:00:00Z",
+      }),
+    ];
+    vi.mocked(api.getJobs).mockResolvedValue({ jobs, total: 2 } as Awaited<
+      ReturnType<typeof api.getJobs>
+    >);
+    vi.mocked(api.getBoardStages).mockResolvedValue({});
+    const { queryClient } = render(
+      <MemoryRouter>
+        <InProgressBoardPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText("A SDK");
+    const order = () =>
+      screen
+        .getAllByRole("link", { name: / SDK/ })
+        .map((a) => a.getAttribute("href"));
+    expect(order()).toEqual(["/job/two", "/job/one"]);
+    const key = queryKeys.jobs.inProgressBoard();
+    queryClient.setQueryData(key, [
+      ...queryClient.getQueryData<unknown[]>(key)!,
+      {
+        job: makeJob({
+          id: "third",
+          employer: "Альфа",
+          title: "Upcoming",
+          updatedAt: "2026-01-03T09:00:01Z",
+        }),
+        stage: "created",
+        latestEventAt: null,
+      },
+    ]);
+    await waitFor(() => expect(order()).toEqual(["/job/one", "/job/two"]));
+    expect(screen.queryByText("Upcoming")).not.toBeInTheDocument();
+  });
+
+  it("indexes a newly saved employer while a local search is already active", async () => {
+    const { queryClient } = render(
+      <MemoryRouter>
+        <InProgressBoardPage />
+      </MemoryRouter>,
+    );
+    const input = await screen.findByRole("searchbox", {
+      name: "Поиск по компании",
+    });
+    const key = queryKeys.jobs.inProgressBoard();
+    await waitFor(() =>
+      expect(queryClient.getQueryState(key)?.status).toBe("success"),
+    );
+    fireEvent.change(input, { target: { value: "zhuravl-902" } });
+    expect(screen.getByText("Компания не найдена")).toBeInTheDocument();
+    const original = queryClient.getQueryData<unknown[]>(key)!;
+    const job = makeJob({
+      id: "new-902",
+      employer: "Журавль 902",
+      title: "New position 902",
+    });
+    queryClient.setQueryData(key, [
+      ...original,
+      { job, stage: "created", latestEventAt: null },
+    ]);
+    expect(await screen.findByText("New position 902")).toBeInTheDocument();
+    expect(input).toHaveValue("zhuravl-902");
+    queryClient.setQueryData(key, original);
+    expect(await screen.findByText("Компания не найдена")).toBeInTheDocument();
+  });
+  it("searches saved company groups across tabs without making requests and restores the original tab", async () => {
+    const jobs = [
+      makeJob({ id: "job-1", employer: "Сбер", title: "Mobile SDK" }),
+      makeJob({ id: "job-2", employer: "Сбер. IT", title: "Android Core" }),
+      makeJob({ id: "job-3", employer: "EPAM", title: "Compose" }),
+    ];
+    vi.mocked(api.getJobs).mockResolvedValue({ jobs, total: 3 } as Awaited<
+      ReturnType<typeof api.getJobs>
+    >);
+    vi.mocked(api.getBoardStages).mockResolvedValue({});
+    const rows = jobs.map((j, i) => ({
+      id: j.id,
+      name: j.employer,
+      companyId: i === 2 ? "epam" : "sber",
+      key: j.employer,
+      bucket: i === 2 ? "empty" : "board",
+      stage: "applied",
+    }));
+    const spy = vi
+      .spyOn(core, "fetchApi")
+      .mockImplementation(async (path) =>
+        path === "/interviews/watch" ? rows : [],
+      );
+    try {
+      render(
+        <MemoryRouter>
+          <InProgressBoardPage />
+        </MemoryRouter>,
+      );
+      const input = await screen.findByRole("searchbox", {
+        name: "Поиск по компании",
+      });
+      await screen.findByRole("button", { name: /^Нет вакансий\s*1$/ });
+      await waitFor(() =>
+        expect(
+          spy.mock.calls.some(
+            ([path, options]) =>
+              path === "/interviews/watch" && options?.method === "POST",
+          ),
+        ).toBe(true),
+      );
+      const before = [
+        spy.mock.calls.length,
+        vi.mocked(api.getJobs).mock.calls.length,
+        vi.mocked(api.getBoardStages).mock.calls.length,
+      ];
+      fireEvent.change(input, { target: { value: "  еПам " } });
+      expect(screen.getByText("Compose")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Открыть детали: Compose" }),
+      ).toHaveClass("absolute", "inset-0");
+      expect(screen.queryByText("Mobile SDK")).not.toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "sberbank" } });
+      expect(
+        screen.getByRole("button", { name: /^Все\s*1$/ }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Mobile SDK")).toBeInTheDocument();
+      expect(screen.queryByText("Compose")).not.toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "нет такой компании" } });
+      expect(screen.getByText("Компания не найдена")).toBeInTheDocument();
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(input).toHaveValue("");
+      expect(
+        screen.getByRole("button", { name: "Все отклики компании: 2" }),
+      ).toBeInTheDocument();
+      expect([
+        spy.mock.calls.length,
+        vi.mocked(api.getJobs).mock.calls.length,
+        vi.mocked(api.getBoardStages).mock.calls.length,
+      ]).toEqual(before);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("shows a frozen employer only in the freeze subtab even with a previous matching flag", async () => {
+    const jobs = [
+      makeJob({ id: "job-1", employer: "VK", title: "VK Android" }),
+    ];
+    vi.mocked(api.getJobs).mockResolvedValue({ jobs, total: 1 } as Awaited<
+      ReturnType<typeof api.getJobs>
+    >);
+    vi.mocked(api.getBoardStages).mockResolvedValue({
+      "job-1": {
+        stage: "technical_interview",
+        latestEventAt: 1,
+        pending: false,
+      },
+    });
+    const rows = [
+      {
+        id: "job-1",
+        name: "VK",
+        key: "vk",
+        companyId: "vk",
+        bucket: "matching",
+        stage: "technical_interview",
+        mode: "matching",
+        hold: {
+          job: "job-1",
+          stage: "technical_interview",
+          until: "2027-05-17",
+        },
+      },
+    ];
+    const spy = vi
+      .spyOn(core, "fetchApi")
+      .mockImplementation(async (path) =>
+        path === "/interviews/watch" ? rows : [],
+      );
+    try {
+      render(
+        <MemoryRouter>
+          <InProgressBoardPage />
+        </MemoryRouter>,
+      );
+      const freeze = await screen.findByRole("button", { name: /^Фриз\s*1$/ });
+      fireEvent.click(
+        screen.getByRole("button", { name: /^Ищем позицию\s*0$/ }),
+      );
+      expect(screen.queryByText("VK Android")).not.toBeInTheDocument();
+      fireEvent.click(freeze);
+      expect(await screen.findByText("VK Android")).toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("keeps personal rejections visible on the board and in the freeze filter even without a date", async () => {
+    const jobs = [
+      makeJob({ id: "job-1", employer: "Банк", title: "Отказ SDK" }),
+      makeJob({ id: "job-2", employer: "Банк", title: "Другая позиция" }),
+      makeJob({ id: "job-3", employer: "Банк 2", title: "Отказ Mobile" }),
+    ];
+    vi.mocked(api.getJobs).mockResolvedValue({ jobs, total: 3 } as Awaited<
+      ReturnType<typeof api.getJobs>
+    >);
+    const stages = {
+      "job-1": { stage: "closed" as const, latestEventAt: 1, pending: false },
+      "job-2": { stage: "applied" as const, latestEventAt: 2, pending: false },
+      "job-3": { stage: "closed" as const, latestEventAt: 3, pending: false },
+    };
+    vi.mocked(api.getBoardStages).mockResolvedValue(stages);
+    const rows = jobs.map((j, i) => ({
+      id: j.id,
+      name: j.employer,
+      companyId: j.employer,
+      key: j.employer,
+      bucket: "board",
+      stage: i === 1 ? "applied" : "closed",
+      category: i === 1 ? null : "personal",
+      hold: {
+        job: i === 2 ? "job-3" : "job-1",
+        stage: "technical_interview",
+        until: i === 2 ? null : "2027-02-21",
+      },
+    }));
+    const spy = vi
+      .spyOn(core, "fetchApi")
+      .mockImplementation(async (path) =>
+        path === "/interviews/watch" ? rows : [],
+      );
+    try {
+      render(
+        <MemoryRouter>
+          <InProgressBoardPage />
+        </MemoryRouter>,
+      );
+      const tab = await screen.findByRole("button", { name: /^Фриз\s*2$/ });
+      expect(screen.getByText("Отказ SDK")).toBeInTheDocument();
+      expect(screen.getByText("Отказ Mobile")).toBeInTheDocument();
+      expect(screen.queryByText("Другая позиция")).not.toBeInTheDocument();
+      fireEvent.click(tab);
+      expect(await screen.findByText(/Фриз до 21.02.2027/)).toBeInTheDocument();
+      expect(screen.getByText(/уточнить дату отказа/)).toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("shows a single company across stages with every individual job accessible", async () => {
+    const jobs = [
+      makeJob({ id: "job-1", employer: "Сбер", title: "Mobile SDK" }),
+      makeJob({ id: "job-2", employer: "Сбер. IT", title: "Android Core" }),
+      makeJob({ id: "job-3", employer: "СберЗдоровье", title: "Medical" }),
+    ];
+    vi.mocked(api.getJobs).mockResolvedValue({ jobs, total: 3 } as Awaited<
+      ReturnType<typeof api.getJobs>
+    >);
+    render(
+      <MemoryRouter>
+        <InProgressBoardPage />
+      </MemoryRouter>,
+    );
+    const count = await screen.findByRole("button", {
+      name: "Все отклики компании: 2",
+    });
+    expect(screen.getByText("Medical")).toBeInTheDocument();
+    expect(screen.queryByText("Android Core")).not.toBeInTheDocument();
+    fireEvent.click(count);
+    const box = await screen.findByRole("dialog");
+    expect(within(box).getByText("Android Core")).toBeInTheDocument();
+    expect(
+      within(box)
+        .getAllByRole("link")
+        .map((a) => a.getAttribute("href")),
+    ).toEqual(["/job/job-1", "/job/job-2"]);
+    expect(within(box).queryByText("Medical")).not.toBeInTheDocument();
+  });
   it("loads in-progress jobs and renders cards", async () => {
     render(
       <MemoryRouter>
@@ -200,7 +410,7 @@ describe("InProgressBoardPage", () => {
   });
 
   it("shows cards even when no stage events are present", async () => {
-    vi.mocked(api.getJobStageEvents).mockResolvedValue([]);
+    vi.mocked(api.getBoardStages).mockResolvedValue({});
 
     render(
       <MemoryRouter>
@@ -226,7 +436,7 @@ describe("InProgressBoardPage", () => {
       },
       revision: "r1",
     } as Awaited<ReturnType<typeof api.getJobs>>);
-    vi.mocked(api.getJobStageEvents).mockResolvedValue([]);
+    vi.mocked(api.getBoardStages).mockResolvedValue({});
 
     render(
       <MemoryRouter>
@@ -235,54 +445,91 @@ describe("InProgressBoardPage", () => {
     );
 
     const appliedLane = await screen.findByRole("region", {
-      name: "Applied lane",
+      name: "Отклик lane",
     });
     expect(
       within(appliedLane).getByText("Backend Engineer"),
     ).toBeInTheDocument();
 
     const recruiterScreenLane = screen.getByRole("region", {
-      name: "Recruiter Screen lane",
+      name: "HR call lane",
     });
     expect(
       within(recruiterScreenLane).queryByText("Backend Engineer"),
     ).not.toBeInTheDocument();
   });
 
-  it("collapses and expands the Applied lane, persisting the preference", async () => {
-    const { unmount } = render(
-      <MemoryRouter>
-        <InProgressBoardPage />
-      </MemoryRouter>,
-    );
-
-    await screen.findByRole("region", { name: "Applied lane" });
-    fireEvent.click(
-      screen.getByRole("button", { name: /collapse applied lane/i }),
-    );
-
-    const collapsedAppliedLane = screen.getByRole("region", {
-      name: "Applied lane",
+  it("shows the salary and a contact shortcut only for a saved channel", async () => {
+    vi.mocked(api.getBoardStages).mockResolvedValue({
+      "job-1": {
+        stage: "applied",
+        pending: false,
+        latestEventAt: null,
+        pay: "250 000 ₽",
+        contact: { tg: "@example_hr" },
+      },
     });
-    expect(
-      within(collapsedAppliedLane).queryByText(
-        "Drop a card here or log a stage.",
-      ),
-    ).not.toBeInTheDocument();
-    unmount();
-
     render(
       <MemoryRouter>
         <InProgressBoardPage />
       </MemoryRouter>,
     );
-
-    await screen.findByRole("region", { name: "Applied lane" });
-    expect(
-      screen.getByRole("button", { name: /expand applied lane/i }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("250 000 ₽")).toBeInTheDocument();
+    expect(screen.getByText("Детали")).toBeInTheDocument();
+    expect(screen.getByText("Контакты")).toBeInTheDocument();
   });
-
+  it("shows seven equal lanes and opens quick add", async () => {
+    render(
+      <MemoryRouter>
+        <InProgressBoardPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText("Backend Engineer");
+    expect(screen.getAllByRole("region")).toHaveLength(7);
+    fireEvent.click(screen.getByText("Add"));
+    expect(await screen.findByText("Новый собес")).toBeInTheDocument();
+  });
+  it("suggests the previous stage but lets the user cancel or change it", async () => {
+    render(
+      <MemoryRouter>
+        <InProgressBoardPage />
+      </MemoryRouter>,
+    );
+    const card = await screen.findByRole("link", { name: /Backend Engineer/i });
+    const lane = screen.getByRole("region", { name: "Отказ lane" });
+    function drop() {
+      fireEvent.dragStart(card, { dataTransfer: { effectAllowed: "move" } });
+      fireEvent.dragOver(lane);
+      fireEvent.drop(lane);
+    }
+    drop();
+    expect(screen.getByRole("button", { name: "HR call" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("textbox")).toHaveValue("");
+    fireEvent.click(screen.getByText("Отмена"));
+    expect(api.transitionJobStage).not.toHaveBeenCalled();
+    drop();
+    fireEvent.click(screen.getByRole("button", { name: "Техэтап" }));
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Compose" },
+    });
+    fireEvent.click(screen.getByText("Сохранить отказ"));
+    await waitFor(() =>
+      expect(api.transitionJobStage).toHaveBeenCalledWith(
+        "job-1",
+        expect.objectContaining({
+          toStage: "closed",
+          outcome: "rejected",
+          metadata: expect.objectContaining({
+            note: "Compose",
+            rejectionStage: "technical_interview",
+          }),
+        }),
+      ),
+    );
+  });
   it("transitions a job stage when dropped into another lane", async () => {
     render(
       <MemoryRouter>
@@ -291,7 +538,7 @@ describe("InProgressBoardPage", () => {
     );
 
     const card = await screen.findByRole("link", { name: /Backend Engineer/i });
-    const offerHeader = await screen.findByText("Offer");
+    const offerHeader = await screen.findByText("Оффер");
     const offerLane = offerHeader.closest("section");
 
     if (!offerLane) {
@@ -321,65 +568,6 @@ describe("InProgressBoardPage", () => {
     expect(celebrateOffer).toHaveBeenCalled();
   });
 
-  it("opens the log event modal from the card menu without navigating", async () => {
-    render(
-      <MemoryRouter>
-        <InProgressBoardPage />
-      </MemoryRouter>,
-    );
-
-    const cardRoot = getBoardCardRoot(
-      await screen.findByText("Backend Engineer"),
-    );
-
-    fireEvent.click(
-      within(cardRoot).getByRole("menuitem", { name: /log event/i }),
-    );
-
-    expect(screen.getByTestId("log-event-modal")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /record a new update or stage change for backend engineer at acme/i,
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("logs an event from the board menu", async () => {
-    render(
-      <MemoryRouter>
-        <InProgressBoardPage />
-      </MemoryRouter>,
-    );
-
-    const cardRoot = getBoardCardRoot(
-      await screen.findByText("Backend Engineer"),
-    );
-
-    fireEvent.click(
-      within(cardRoot).getByRole("menuitem", { name: /log event/i }),
-    );
-
-    fireEvent.change(screen.getByPlaceholderText("e.g. Recruiter Screen"), {
-      target: { value: "Phone screen" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /^log event$/i }));
-
-    await waitFor(() => {
-      expect(api.transitionJobStage).toHaveBeenCalledWith(
-        "job-1",
-        expect.objectContaining({
-          metadata: expect.objectContaining({
-            eventLabel: "Phone screen",
-            actor: "user",
-          }),
-        }),
-      );
-    });
-
-    expect(toast.success).toHaveBeenCalledWith("Event logged");
-    expect(celebrateOffer).not.toHaveBeenCalled();
-  });
-
   it("surfaces load errors", async () => {
     vi.mocked(api.getJobs).mockRejectedValue(new Error("Failed to load board"));
 
@@ -394,40 +582,23 @@ describe("InProgressBoardPage", () => {
     });
   });
 
-  it("triggers celebrateOffer when logging a stage event to Offer stage from board menu", async () => {
+  it("opens the job through the full card link without an event menu", async () => {
     render(
       <MemoryRouter>
-        <InProgressBoardPage />
+        <Routes>
+          <Route path="/" element={<InProgressBoardPage />} />
+          <Route path="/job/job-1" element={<p>Job opened</p>} />
+        </Routes>
       </MemoryRouter>,
     );
-
-    const cardRoot = getBoardCardRoot(
-      await screen.findByText("Backend Engineer"),
-    );
-
-    fireEvent.click(
-      within(cardRoot).getByRole("menuitem", { name: /log event/i }),
-    );
-
-    fireEvent.change(screen.getByTestId("mock-stage-select"), {
-      target: { value: "offer" },
-    });
-
-    fireEvent.change(screen.getByPlaceholderText("e.g. Recruiter Screen"), {
-      target: { value: "Got Offer" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /^log event$/i }));
-
-    await waitFor(() => {
-      expect(api.transitionJobStage).toHaveBeenCalledWith(
-        "job-1",
-        expect.objectContaining({
-          toStage: "offer",
-        }),
-      );
-    });
-
-    expect(toast.success).toHaveBeenCalledWith("Event logged");
-    expect(celebrateOffer).toHaveBeenCalled();
+    const link = await screen.findByRole("link", { name: /Backend Engineer/i });
+    expect(link).toHaveClass("absolute", "inset-0");
+    expect(link).toHaveAttribute("draggable", "false");
+    expect(screen.queryByText("Добавить событие")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Actions for/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(link);
+    expect(await screen.findByText("Job opened")).toBeInTheDocument();
   });
 });

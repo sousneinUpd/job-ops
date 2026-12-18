@@ -1,32 +1,7 @@
 import { createJob } from "@shared/testing/factories.js";
 import { render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { JobPageRightSidebar } from "./JobPageRightSidebar";
-
-vi.mock("@/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
-  DropdownMenuTrigger: ({ children }: { children: ReactNode }) => (
-    <>{children}</>
-  ),
-  DropdownMenuContent: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  DropdownMenuItem: ({
-    children,
-    onSelect,
-    disabled,
-  }: {
-    children: ReactNode;
-    onSelect?: () => void;
-    disabled?: boolean;
-  }) => (
-    <button type="button" disabled={disabled} onClick={() => onSelect?.()}>
-      {children}
-    </button>
-  ),
-  DropdownMenuSeparator: () => <hr />,
-}));
 
 const noop = vi.fn();
 
@@ -67,14 +42,17 @@ function renderRightSidebar(overrides: Parameters<typeof createJob>[0] = {}) {
       onViewJobDescription={noop}
       onCopyJobInfo={noop}
       onRescore={noop}
-      onCheckSponsor={noop}
     />,
   );
 }
 
 describe("JobPageRightSidebar actions", () => {
-  it("includes the orchestrator detail menu actions on the job page", () => {
+  it("shows direct actions without a menu or sponsor check", () => {
     renderRightSidebar();
+    expect(
+      screen.queryByText(/more actions|check sponsorship status/i),
+    ).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
 
     expect(
       screen.getByRole("button", { name: /edit details/i }),
@@ -88,12 +66,12 @@ describe("JobPageRightSidebar actions", () => {
     expect(
       screen.getByRole("button", { name: /recalculate match/i }),
     ).toBeInTheDocument();
-    expect(
-      screen.getAllByRole("button", { name: /replace pdf/i }).length,
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: /replace pdf/i }).length).toBe(
+      1,
+    );
     expect(
       screen.getAllByRole("button", { name: /view old pdf/i }).length,
-    ).toBeGreaterThan(0);
+    ).toBe(1);
     expect(
       screen.getByRole("button", { name: /download old pdf/i }),
     ).toBeInTheDocument();
@@ -102,9 +80,9 @@ describe("JobPageRightSidebar actions", () => {
   it("uses upload wording when the job has no resume PDF", () => {
     renderRightSidebar({ pdfPath: null, pdfFreshness: "missing" });
 
-    expect(
-      screen.getAllByRole("button", { name: /upload pdf/i }).length,
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: /upload pdf/i }).length).toBe(
+      1,
+    );
     expect(screen.queryByRole("button", { name: /download pdf/i })).toBeNull();
   });
 });

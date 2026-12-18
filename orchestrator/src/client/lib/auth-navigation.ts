@@ -1,6 +1,6 @@
 type AuthNavigator = (nextPath: string | null) => void;
 
-const DEFAULT_APP_PATH = "/jobs/ready";
+const DEFAULT_APP_PATH = "/applications/in-progress";
 
 let authNavigator: AuthNavigator | null = null;
 

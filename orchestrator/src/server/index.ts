@@ -5,6 +5,7 @@
 import "./config/env";
 import { logger } from "@infra/logger";
 import { sanitizeUnknown } from "@infra/sanitize";
+import { startLocalAgents } from "./api/routes/local-agents";
 import { createApp } from "./app";
 import { initializeExtractorRegistry } from "./extractors/registry";
 import { deleteExpiredOrRevokedAuthSessions } from "./repositories/auth-sessions";
@@ -19,6 +20,7 @@ import { attachChallengeViewerUpgradeProxy } from "./services/challenge-viewer";
 import { initializeDemoModeServices } from "./services/demo-mode";
 import { applyStoredEnvOverrides } from "./services/envSettings";
 import { initializeHistoricalServerEventReplaySafely } from "./services/historical-product-analytics";
+import { shutdownEngine } from "./services/local-tasks/model-engine";
 import { initialize as initializeVisaSponsors } from "./services/visa-sponsors/index";
 
 const AUTH_SESSION_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
@@ -61,7 +63,7 @@ async function startServer() {
   const PORT = process.env.PORT || 3001;
 
   // Start server
-  const server = app.listen(PORT, async () => {
+  const onListening = async () => {
     console.log(`
 ╔═══════════════════════════════════════════════════════════╗
 ║                                                           ║
@@ -147,7 +149,14 @@ async function startServer() {
 
     void initializeHistoricalServerEventReplaySafely();
     void initializeActivationAnalyticsSafely();
-  });
+  };
+  const server = process.env.JOBOPS_BIND_HOST
+    ? app.listen(Number(PORT), process.env.JOBOPS_BIND_HOST, onListening)
+    : app.listen(PORT, onListening);
+  const agentTimer = startLocalAgents();
+  server.once("close", () => clearInterval(agentTimer));
+  server.once("close", shutdownEngine);
+  process.once("exit", shutdownEngine);
   attachChallengeViewerUpgradeProxy(server);
 }
 

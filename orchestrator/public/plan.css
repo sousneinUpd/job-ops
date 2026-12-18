@@ -1,0 +1,171 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #191a19;
+  color: #c5c6c3;
+  font:
+    16px / 1.5 system-ui,
+    sans-serif;
+  --green: #85d4ad;
+  --orange: #ffab71;
+  --muted: #a2a7b3;
+}
+main {
+  width: min(840px, 92%);
+  margin: 32px auto 64px;
+}
+header,
+.legend,
+li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+header,
+footer,
+.legend {
+  font-size: 14px;
+  color: var(--muted);
+}
+a,
+b,
+.partial em,
+.legend span:nth-child(2) {
+  color: var(--orange);
+}
+a {
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+h1,
+h2,
+h3,
+strong {
+  color: #faf8f3;
+  line-height: 1.2;
+}
+h1 {
+  font-size: clamp(30px, 5vw, 46px);
+  margin: 40px 0 12px;
+  letter-spacing: -0.04em;
+}
+p {
+  max-width: 680px;
+  margin: 0 0 24px;
+}
+section,
+li,
+aside {
+  border: 1px solid #393b39;
+  background: #232523;
+  border-radius: 16px;
+  padding: 20px;
+}
+strong {
+  font-size: 22px;
+}
+.bar {
+  display: flex;
+  gap: 5px;
+  margin: 18px 0 10px;
+}
+i {
+  height: 10px;
+  flex: 1;
+  background: #50545d;
+  border-radius: 3px;
+}
+i:nth-child(-n + 4) {
+  background: var(--green);
+}
+i:nth-child(5),
+i:nth-child(6) {
+  background: var(--orange);
+}
+.legend {
+  justify-content: flex-start;
+  gap: 20px;
+}
+.legend span:first-child,
+em {
+  color: var(--green);
+}
+aside {
+  margin-top: 12px;
+  background: #30261f;
+  border-color: #60412e;
+}
+b {
+  display: block;
+  margin-bottom: 5px;
+}
+h2 {
+  margin: 34px 0 16px;
+}
+ol {
+  list-style: none;
+  padding: 0;
+  counter-reset: step;
+}
+li {
+  margin: 10px 0;
+  align-items: flex-start;
+  font-size: 15px;
+  gap: 18px;
+}
+li:before {
+  counter-increment: step;
+  content: counter(step, decimal-leading-zero);
+  font: 16px / 1.4 monospace;
+  color: var(--muted);
+}
+article {
+  flex: 1;
+}
+h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+em {
+  font: 600 13px system-ui;
+  border: 1px solid currentColor;
+  padding: 3px 10px;
+  border-radius: 20px;
+}
+.later em {
+  color: var(--muted);
+}
+footer {
+  margin-top: 28px;
+}
+@media (max-width: 560px) {
+  li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+  article {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  em {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  header,
+  .legend {
+    font-size: 12px;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  li,
+  section,
+  aside {
+    padding: 15px;
+  }
+}

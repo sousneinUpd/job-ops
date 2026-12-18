@@ -144,6 +144,7 @@ vi.mock("@/lib/utils", async (importOriginal) => {
 });
 
 vi.mock("@client/api", () => ({
+  getJobNotes: vi.fn().mockResolvedValue([]),
   updateJob: vi.fn(),
   processJob: vi.fn(),
   generateJobPdf: vi.fn(),

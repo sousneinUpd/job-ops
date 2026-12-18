@@ -9,6 +9,13 @@ This page helps you choose the right extractor for your run, understand key cons
 
 Extractor integrations are now registered through manifests and loaded automatically at orchestrator startup. Runtime discovery only scans `extractors/*/(manifest.ts|src/manifest.ts)` and does not read manifests from `orchestrator/**`. Extractor-specific run logic should also remain in `extractors/<name>/` so orchestrator stays source-agnostic. To add a new source, follow [Add an Extractor](/docs/next/workflows/add-an-extractor).
 
+## HeadHunter RSS
+
+Select hh.ru for Russian searches. The extractor reads public search RSS and
+uses each vacancy ID to deduplicate overlapping queries. The feed can omit
+salary, remote eligibility, and published recruiter contacts. Open the original
+vacancy to confirm those details and current availability.
+
 ## Extractor chooser
 
 | Extractor | Best use case | Core constraints/dependencies | Notable controls | Output/behavior notes |

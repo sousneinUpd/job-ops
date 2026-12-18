@@ -59,6 +59,37 @@ describe.sequential("Manual jobs API routes", () => {
       );
     });
 
+    it("fetches the public ER vacancy instead of the empty app shell", async () => {
+      const url = "https://job.ertelecom.ru/vacancies/vacancy42";
+      fetchPage.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 42,
+            name: "Android",
+            company: { name: "Example" },
+            content:
+              "<p>Build and maintain mobile applications with Kotlin and Jetpack Compose.</p>",
+          }),
+        ),
+      );
+      const res = await fetch(`${baseUrl}/api/manual-jobs/fetch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      expect(fetchPage.mock.lastCall?.[1]?.headers).toMatchObject({
+        Accept: "application/json",
+      });
+      expect(await res.json()).toMatchObject({
+        ok: true,
+        data: {
+          url,
+          content: expect.stringContaining(
+            "Android\nExample\nBuild and maintain",
+          ),
+        },
+      });
+    });
     it("extracts HTML for a public URL", async () => {
       const url = "https://jobs.example/role";
       fetchPage.mockResolvedValueOnce(

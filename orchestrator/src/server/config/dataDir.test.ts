@@ -33,7 +33,8 @@ describe("getDataDir", () => {
     const { getDataDir } = await import("./dataDir");
     const expectedDataDir = await realpath(dataDir);
 
-    expect(getDataDir()).toBe(expectedDataDir);
-    expect(process.env.DATA_DIR).toBe(expectedDataDir);
+    const selected = getDataDir();
+    expect(await realpath(selected)).toBe(expectedDataDir);
+    expect(process.env.DATA_DIR).toBe(selected);
   });
 });

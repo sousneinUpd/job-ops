@@ -8,12 +8,101 @@ import * as jobsRepo from "@server/repositories/jobs";
 import { trackCanonicalActivationEvent } from "@server/services/activation-funnel";
 import { transitionStage } from "@server/services/applicationTracking";
 import { simulateApplyJob } from "@server/services/demo-simulator";
+import {
+  prepareGmailApplication,
+  sendPreparedGmailApplication,
+} from "@server/services/gmail-application";
 import { notifyJobCompleteWebhook } from "@server/services/jobs/webhooks";
 import * as visaSponsors from "@server/services/visa-sponsors/index";
 import { type Request, type Response, Router } from "express";
+import { z } from "zod";
 import { hydrateJobPdfFreshness, requireJob, toJobsRouteError } from "./shared";
 
 export const jobsApplicationRouter = Router();
+const gmailApplicationSchema = z.object({
+  to: z.string().email().max(254),
+  subject: z.string().trim().min(1).max(200),
+  body: z.string().trim().min(1).max(12_000),
+});
+const gmailSendInFlight = new Set<string>();
+const gmailAttemptTitle = "Gmail: отправка начата";
+const gmailReceiptTitle = "Gmail: отклик отправлен";
+
+jobsApplicationRouter.post(
+  "/:id/send-gmail",
+  async (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (gmailSendInFlight.has(id))
+      return fail(res, badRequest("Отправка уже выполняется."));
+    gmailSendInFlight.add(id);
+    try {
+      if (isDemoMode())
+        return fail(res, badRequest("Отправка выключена в деморежиме."));
+      const parsed = gmailApplicationSchema.safeParse(req.body);
+      if (!parsed.success)
+        return fail(res, badRequest("Проверьте адрес, тему и текст письма."));
+      const job = await requireJob(id);
+      if (!["discovered", "ready"].includes(job.status)) {
+        return fail(res, badRequest("Вакансия уже обработана или недоступна."));
+      }
+      const notes = await jobsRepo.listJobNotes(id);
+      if (
+        notes.some((note) =>
+          [gmailAttemptTitle, gmailReceiptTitle].includes(note.title),
+        )
+      ) {
+        return fail(
+          res,
+          badRequest(
+            "Отправка уже зарегистрирована. Проверьте папку «Отправленные» перед повтором.",
+          ),
+        );
+      }
+      const prepared = await prepareGmailApplication(job, parsed.data);
+      await jobsRepo.createJobNote({
+        jobId: id,
+        title: gmailAttemptTitle,
+        content:
+          "Получатель: " +
+          parsed.data.to +
+          "\nПроверьте Gmail, если подтверждение не появилось.",
+      });
+      const receipt = await sendPreparedGmailApplication(
+        prepared.raw,
+        prepared.transport,
+      );
+      await jobsRepo.createJobNote({
+        jobId: id,
+        title: gmailReceiptTitle,
+        content: [
+          "Получатель: " + parsed.data.to,
+          "Тема: " + parsed.data.subject,
+          "CV: " + prepared.attachmentName,
+          "Gmail ID: " + receipt.id,
+          "",
+          parsed.data.body,
+        ].join("\n"),
+      });
+      const appliedAt = new Date();
+      transitionStage(
+        id,
+        "applied",
+        Math.floor(appliedAt.getTime() / 1000),
+        { eventLabel: "Applied via Gmail", actor: "system" },
+        null,
+      );
+      await jobsRepo.updateJob(id, {
+        status: "applied",
+        appliedAt: appliedAt.toISOString(),
+      });
+      return ok(res, { messageId: receipt.id });
+    } catch (error) {
+      return fail(res, toJobsRouteError(error));
+    } finally {
+      gmailSendInFlight.delete(id);
+    }
+  },
+);
 
 jobsApplicationRouter.post(
   "/:id/check-sponsor",

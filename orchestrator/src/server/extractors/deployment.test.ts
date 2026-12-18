@@ -3,6 +3,23 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("extractor deployment config", () => {
+  it("ships and syncs the HeadHunter extractor", async () => {
+    const dockerfile = await readFile(
+      resolve(process.cwd(), "../Dockerfile"),
+      "utf8",
+    );
+    const compose = await readFile(
+      resolve(process.cwd(), "../docker-compose.yml"),
+      "utf8",
+    );
+    expect(dockerfile).toContain(
+      "COPY extractors/headhunter/package*.json ./extractors/headhunter/",
+    );
+    expect(dockerfile).toContain(
+      "COPY extractors/headhunter ./extractors/headhunter",
+    );
+    expect(compose).toContain("target: /app/extractors/headhunter/src");
+  });
   it("ships the BambooHR career board package in Docker runtime images", async () => {
     const dockerfile = await readFile(resolve(process.cwd(), "../Dockerfile"), {
       encoding: "utf8",

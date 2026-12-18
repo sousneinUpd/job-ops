@@ -1,6 +1,24 @@
 # Environment files
 .env
 *.env.local
+.env.*
+!.env.example
+
+# Local models, databases and machine credentials
+.ollama/
+ollama-models/
+*.gguf
+*.safetensors
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+*.pfx
+*.pem
+jobops-*.xml
 
 # Dependencies
 node_modules/

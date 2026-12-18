@@ -78,21 +78,25 @@ describe("filterUtils", () => {
         min: 65000,
         max: null,
       };
-      expect(formatSalarySummary(atLeast)).toBe("≥ 65,000");
+      expect(formatSalarySummary(atLeast)).toBe(
+        `≥ ${(65000).toLocaleString()}`,
+      );
 
       const between: SalaryFilter = {
         mode: "between",
         min: 60000,
         max: 100000,
       };
-      expect(formatSalarySummary(between)).toBe("60,000–100,000");
+      expect(formatSalarySummary(between)).toBe(
+        `${(60000).toLocaleString()}–${(100000).toLocaleString()}`,
+      );
 
       const atMost: SalaryFilter = {
         mode: "at_most",
         min: null,
         max: 80000,
       };
-      expect(formatSalarySummary(atMost)).toBe("≤ 80,000");
+      expect(formatSalarySummary(atMost)).toBe(`≤ ${(80000).toLocaleString()}`);
     });
   });
 });

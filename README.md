@@ -43,6 +43,8 @@ https://github.com/user-attachments/assets/ec5bc249-aad5-41f2-b1ff-f7b3b6e6f7b8
 
 ## Quick Start
 
+For this fork's Windows setup and local model assignments, see the [JobOps handoff guide](WINDOWS-HANDOFF.md).
+
 Prefer a guided walkthrough? Follow the [Self-Hosting Guide](https://jobops.dakheera47.com/docs/getting-started/self-hosting).
 
 ```bash

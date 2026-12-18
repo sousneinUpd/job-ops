@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const EXTRACTOR_SOURCE_IDS = [
+  "headhunter",
   "gradcracker",
   "indeed",
   "linkedin",
@@ -89,6 +90,7 @@ export const EXTRACTOR_SOURCE_METADATA: Record<
   wazzuf: { label: "WUZZUF", order: 110, category: "pipeline" },
   freehire: { label: "FreeHire", order: 115, category: "pipeline" },
   eurojobs: { label: "EuroJobs", order: 117, category: "pipeline" },
+  headhunter: { label: "hh.ru", order: 5, category: "pipeline" },
   manual: { label: "Manual", order: 120, category: "manual" },
 };
 

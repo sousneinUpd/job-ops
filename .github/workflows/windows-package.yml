@@ -1,0 +1,72 @@
+name: Windows package
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Package the exact main commit
+        shell: pwsh
+        run: |
+          .\scripts\Build-WindowsRelease.ps1 -Ref $env:GITHUB_SHA -OutputDir 'tmp/windows-release'
+
+      - name: Verify the package on a clean database
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zips = @(Get-ChildItem -LiteralPath 'tmp/windows-release' -Filter '*.zip' -File)
+          if ($zips.Count -ne 1) { throw 'Expected exactly one Windows candidate ZIP.' }
+          $zip = $zips[0]
+          $expected = ((Get-Content -LiteralPath "$($zip.FullName).sha256" -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
+          if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or $actual -ine $expected) {
+            throw 'Windows candidate checksum mismatch.'
+          }
+          $unpack = Join-Path $env:RUNNER_TEMP 'jobops-windows-package'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $unpack
+          node scripts/smoke-windows-package.mjs (Join-Path $unpack $zip.BaseName)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Record verified candidate
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -LiteralPath 'tmp/windows-release' -Filter '*.zip' -File
+          @(
+            '### Verified Windows candidate (not promoted)'
+            ''
+            "- Commit: $env:GITHUB_SHA"
+            "- ZIP: $($zip.Name)"
+            "- SHA-256: $((Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+            '- Empty database: install, build, migration, onboarding and local agents passed.'
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobOps-Windows-${{ github.sha }}
+          path: |
+            tmp/windows-release/*.zip
+            tmp/windows-release/*.sha256
+          if-no-files-found: error
+          retention-days: 14

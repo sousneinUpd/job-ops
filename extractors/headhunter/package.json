@@ -1,0 +1,9 @@
+{
+  "name": "headhunter-extractor",
+  "version": "0.0.1",
+  "type": "module",
+  "dependencies": {
+    "html-to-text": "^9.0.5",
+    "saxes": "^6.0.0"
+  }
+}

@@ -164,6 +164,16 @@ export async function getJobEmails(
   );
 }
 
+export async function queueJobOutreach(
+  jobId: string,
+  regenerate = false,
+): Promise<{ queued: boolean; draft: string }> {
+  return fetchApi<{ queued: boolean; draft: string }>(
+    `/jobs/${jobId}/queue-outreach${regenerate ? "?regenerate=1" : ""}`,
+    { method: "POST" },
+  );
+}
+
 export async function createJobNote(
   jobId: string,
   input: import("@shared/types").CreateJobNoteInput,
@@ -381,6 +391,25 @@ export async function streamJobAction(
   );
 }
 
+export function getBoardStages() {
+  return fetchApi<
+    Record<
+      string,
+      {
+        stage: ApplicationStage;
+        latestEventAt: number | null;
+        pending: boolean;
+        contact?: {
+          legacy?: string;
+          name?: string;
+          tg?: string;
+          mail?: string;
+        };
+        pay?: string;
+      }
+    >
+  >("/interviews");
+}
 export async function getJobStageEvents(id: string): Promise<StageEvent[]> {
   return fetchApi<StageEvent[]>(
     withQuery(`/jobs/${id}/events`, { t: Date.now() }),
@@ -448,6 +477,15 @@ export async function updateJobOutcome(
 ): Promise<Job> {
   return fetchApi<Job>(`/jobs/${id}/outcome`, {
     method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+export async function sendJobGmail(
+  jobId: string,
+  input: { to: string; subject: string; body: string },
+) {
+  return fetchApi<{ messageId: string }>("/jobs/" + jobId + "/send-gmail", {
+    method: "POST",
     body: JSON.stringify(input),
   });
 }
