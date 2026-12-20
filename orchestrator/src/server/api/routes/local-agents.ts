@@ -84,6 +84,19 @@ localAgentsRouter
       throw badRequest("Проверьте регионы, страны и ключевые слова.");
     ok(res, runtime().searchSettings(identity, parsed.data));
   });
+const viewedSchema = z
+  .object({
+    url: z.string().url(),
+    viewed: z.boolean(),
+  })
+  .strict();
+localAgentsRouter.post("/discovery/viewed", (req, res) => {
+  const identity = owner();
+  const parsed = viewedSchema.safeParse(req.body);
+  if (Object.keys(req.query).length || !parsed.success)
+    throw badRequest("Проверьте ссылку и отметку просмотра.");
+  ok(res, runtime().setViewed(identity, parsed.data.url, parsed.data.viewed));
+});
 localAgentsRouter.get("/discovery", (req, res) => {
   const identity = owner();
   if (Object.keys(req.query).length)

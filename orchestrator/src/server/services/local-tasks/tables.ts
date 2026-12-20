@@ -18,6 +18,11 @@ export function installAgentTables(db: Database.Database) {
       tenant TEXT NOT NULL, user TEXT NOT NULL, profile TEXT NOT NULL,
       config TEXT NOT NULL, PRIMARY KEY (tenant,user,profile)
     );
+    CREATE TABLE IF NOT EXISTS local_discovery_views (
+      tenant TEXT NOT NULL, user TEXT NOT NULL, profile TEXT NOT NULL,
+      job_key TEXT NOT NULL, viewed_at INTEGER NOT NULL,
+      PRIMARY KEY (tenant,user,profile,job_key)
+    );
     CREATE TABLE IF NOT EXISTS local_discovery (
       tenant TEXT NOT NULL, user TEXT NOT NULL, profile TEXT NOT NULL,
       snapshot TEXT NOT NULL, PRIMARY KEY (tenant,user,profile)

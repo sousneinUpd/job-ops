@@ -108,3 +108,48 @@ it("discards the result of a stopped search", async () => {
     db.close();
   }
 });
+
+it("persists normalized views across snapshots only for the current owner", () => {
+  const db = new Database(":memory:");
+  try {
+    db.exec("CREATE TABLE jobs (tenant_id,user_id,job_url,status)");
+    const agents = createLocalAgents(db, () => 123);
+    const owner = { tenant: "local", user: "alice", profile: "default" };
+    const url = "https://hh.ru/vacancy/123";
+    const save = db.prepare(
+      "INSERT OR REPLACE INTO local_discovery(tenant,user,profile,snapshot) VALUES(?,?,?,?)",
+    );
+    function snapshot(scope: typeof owner, link: string) {
+      save.run(
+        scope.tenant,
+        scope.user,
+        scope.profile,
+        JSON.stringify({ updatedAt: 10, hits: [{ url: link }], reports: [] }),
+      );
+    }
+    expect(() => agents.setViewed(owner, url, true)).toThrow();
+    snapshot(owner, url);
+    expect(agents.setViewed(owner, url, true)).toEqual({ viewedAt: 123 });
+    for (const other of [
+      { ...owner, user: "bob" },
+      { ...owner, tenant: "other" },
+      { ...owner, profile: "second" },
+    ]) {
+      snapshot(other, url);
+      expect(agents.discovery(other).hits[0].viewedAt).toBeNull();
+      agents.setViewed(other, url, false);
+    }
+    snapshot(owner, "https://hh.ru/vacancy/456");
+    expect(() => agents.setViewed(owner, url, false)).toThrow();
+    expect(agents.discovery(owner).hits[0].viewedAt).toBeNull();
+    const next = `${url}?utm_source=feed`;
+    snapshot(owner, next);
+    const restarted = createLocalAgents(db, () => 456);
+    expect(restarted.discovery(owner).hits[0].viewedAt).toBe(123);
+    expect(restarted.setViewed(owner, next, true)).toEqual({ viewedAt: 123 });
+    expect(restarted.setViewed(owner, next, false)).toEqual({ viewedAt: null });
+    expect(agents.discovery(owner).hits[0].viewedAt).toBeNull();
+  } finally {
+    db.close();
+  }
+});

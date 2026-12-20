@@ -8,7 +8,12 @@ import {
   type SearchSettings,
 } from "@shared/discovery";
 import type { AgentState } from "@shared/local-agents";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -24,6 +29,8 @@ const categories = {
 const agentKey = ["local-agents"] as const;
 const discoveryKey = ["local-agents", "discovery"] as const;
 const settingsKey = ["local-agents", "discovery", "settings"] as const;
+const viewedKey = [...discoveryKey, "viewed"] as const;
+type ViewChange = { url: string; viewed: boolean };
 export function VacancySearchPanel() {
   const client = useQueryClient();
   const [draft, setDraft] = useState<SearchSettings | null>(null);
@@ -31,6 +38,7 @@ export function VacancySearchPanel() {
   const [category, setCategory] = useState("all");
   const [region, setRegion] = useState<Region | "all">("all");
   const [hideDuplicates, setHideDuplicates] = useState(true);
+  const [hideViewed, setHideViewed] = useState(false);
   const [saved, setSaved] = useState<Record<string, string>>({});
   const agents = useQuery({
     queryKey: agentKey,
@@ -116,9 +124,44 @@ export function VacancySearchPanel() {
       });
     },
   });
+  const pendingViews = useMutationState({
+    filters: { mutationKey: viewedKey, status: "pending" },
+    select: (mutation) => (mutation.state.variables as ViewChange).url,
+  });
+  const view = useMutation({
+    mutationKey: viewedKey,
+    mutationFn: (change: ViewChange) =>
+      fetchApi<{ viewedAt: number | null }>("/local-agents/discovery/viewed", {
+        method: "POST",
+        body: JSON.stringify(change),
+      }),
+    onSuccess: ({ viewedAt }, { url }) => {
+      client.setQueryData<DiscoveryState>(
+        discoveryKey,
+        (state) =>
+          state && {
+            ...state,
+            hits: state.hits.map((hit) =>
+              hit.url === url ? { ...hit, viewedAt } : hit,
+            ),
+          },
+      );
+      if (client.isFetching({ queryKey: discoveryKey, exact: true })) {
+        void client.invalidateQueries({ queryKey: discoveryKey, exact: true });
+      }
+    },
+    onError: () => toast.error("Не удалось сохранить отметку о просмотре"),
+  });
+  function markOpened(hit: DiscoveryState["hits"][number]) {
+    if (hit.viewedAt == null && !pendingViews.includes(hit.url)) {
+      view.mutate({ url: hit.url, viewed: true });
+    }
+  }
   const hits = discovery.data?.hits ?? [];
   const available = hits.filter(
-    (h) => !hideDuplicates || (!h.duplicate && !saved[h.url]),
+    (h) =>
+      (!hideViewed || h.viewedAt == null) &&
+      (!hideDuplicates || (!h.duplicate && !saved[h.url])),
   );
   const visible = available.filter(
     (h) =>
@@ -338,6 +381,14 @@ export function VacancySearchPanel() {
             />
             Скрыть добавленные
           </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={hideViewed}
+              onChange={(e) => setHideViewed(e.target.checked)}
+            />
+            Скрыть просмотренные
+          </label>
         </div>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
           {discovery.data?.reports.map((r) => (
@@ -351,6 +402,10 @@ export function VacancySearchPanel() {
             <a
               className="break-words font-medium text-primary underline"
               href={h.url}
+              onClick={() => markOpened(h)}
+              onAuxClick={(event) => {
+                if (event.button === 1) markOpened(h);
+              }}
               target="_blank"
               rel="noreferrer"
             >
@@ -367,20 +422,39 @@ export function VacancySearchPanel() {
                 ? "Проверка при добавлении"
                 : categories[h.category] + " · " + h.reason}
             </p>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={
-                h.duplicate ||
-                !!saved[h.url] ||
-                add.isPending ||
-                (!h.description && !h.feedImport)
-              }
-              onClick={() => add.mutate(h)}
-            >
-              {saved[h.url] ??
-                (h.duplicate ? "Уже существует" : "Добавить в «Создано»")}
-            </Button>
+            {h.viewedAt != null && (
+              <span className="inline-block rounded-full bg-muted px-2 py-1 text-xs">
+                Просмотрено · {new Date(h.viewedAt).toLocaleDateString("ru-RU")}
+              </span>
+            )}
+            <div className="flex flex-wrap gap-1">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  h.duplicate ||
+                  !!saved[h.url] ||
+                  add.isPending ||
+                  (!h.description && !h.feedImport)
+                }
+                onClick={() => add.mutate(h)}
+              >
+                {saved[h.url] ??
+                  (h.duplicate ? "Уже существует" : "Добавить в «Создано»")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={pendingViews.includes(h.url)}
+                onClick={() =>
+                  view.mutate({ url: h.url, viewed: h.viewedAt == null })
+                }
+              >
+                {h.viewedAt == null
+                  ? "Отметить просмотренной"
+                  : "Снять отметку"}
+              </Button>
+            </div>
             {add.isError && add.variables?.url === h.url && (
               <p role="alert" className="text-sm text-destructive">
                 {add.error.message}

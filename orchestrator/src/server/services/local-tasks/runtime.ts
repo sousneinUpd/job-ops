@@ -112,7 +112,7 @@ export function createLocalAgents(
 
   const controllers = new Map<string, AbortController>();
   const key = (o: Owner) => JSON.stringify([o.tenant, o.user, o.profile]);
-  function discovery(owner: Owner): DiscoveryState {
+  function readSnapshot(owner: Owner): DiscoveryState {
     const row = db
       .prepare(
         "SELECT snapshot FROM local_discovery WHERE tenant=? AND user=? AND profile=?",
@@ -121,14 +121,57 @@ export function createLocalAgents(
       | { snapshot: string }
       | undefined;
     if (!row) return { updatedAt: null, hits: [], reports: [] };
-    const data: DiscoveryState = JSON.parse(row.snapshot);
+    return JSON.parse(row.snapshot);
+  }
+  const readView = db.prepare<
+    [string, string, string, string],
+    { viewed_at: number }
+  >(
+    "SELECT viewed_at FROM local_discovery_views WHERE tenant=? AND user=? AND profile=? AND job_key=?",
+  );
+  function setViewed(owner: Owner, url: string, viewed: boolean) {
+    return db
+      .transaction(() => {
+        if (!readSnapshot(owner).hits.some((hit) => hit.url === url))
+          throw conflict(
+            "Вакансии нет в текущей подборке. Обновите результаты поиска.",
+          );
+        const keys = [
+          owner.tenant,
+          owner.user,
+          owner.profile,
+          jobKey(url),
+        ] as const;
+        if (!viewed) {
+          db.prepare(
+            "DELETE FROM local_discovery_views WHERE tenant=? AND user=? AND profile=? AND job_key=?",
+          ).run(...keys);
+          return { viewedAt: null };
+        }
+        const viewedAt = readView.get(...keys)?.viewed_at ?? clock();
+        db.prepare(
+          "INSERT OR IGNORE INTO local_discovery_views(tenant,user,profile,job_key,viewed_at) VALUES(?,?,?,?,?)",
+        ).run(...keys, viewedAt);
+        return { viewedAt };
+      })
+      .immediate();
+  }
+  function discovery(owner: Owner): DiscoveryState {
+    const data = readSnapshot(owner);
+    if (!data.hits.length) return data;
     const links = db
       .prepare(
         "SELECT job_url FROM jobs WHERE tenant_id=? AND user_id=? AND status IN ('applied','in_progress')",
       )
       .all(owner.tenant, owner.user) as { job_url: string }[];
     const known = new Set(links.map((j) => jobKey(j.job_url)));
-    for (const h of data.hits) h.duplicate = known.has(jobKey(h.url));
+    for (const h of data.hits) {
+      const normalized = jobKey(h.url);
+      h.duplicate = known.has(normalized);
+      h.viewedAt =
+        readView.get(owner.tenant, owner.user, owner.profile, normalized)
+          ?.viewed_at ?? null;
+    }
     return data;
   }
   function searchSettings(owner: Owner, next?: SearchSettings): SearchSettings {
@@ -292,5 +335,5 @@ export function createLocalAgents(
       }
     }
   }
-  return { state, control, tick, discovery, searchSettings };
+  return { state, control, tick, discovery, setViewed, searchSettings };
 }

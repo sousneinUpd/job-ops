@@ -12,6 +12,7 @@ export type Opportunity = {
   category: Category;
   reason: string;
   duplicate: boolean;
+  viewedAt?: number | null;
 };
 export type DiscoveryState = {
   updatedAt: number | null;
