@@ -31,9 +31,7 @@ footer,
   color: var(--muted);
 }
 a,
-b,
-.partial em,
-.legend span:nth-child(2) {
+b {
   color: var(--orange);
 }
 a {
@@ -80,12 +78,10 @@ i {
   background: #50545d;
   border-radius: 3px;
 }
-i:nth-child(-n + 6) {
+i:nth-child(-n + 7) {
   background: var(--green);
 }
-i:nth-child(7) {
-  background: var(--orange);
-}
+
 .legend {
   justify-content: flex-start;
   gap: 20px;
