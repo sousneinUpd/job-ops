@@ -7,7 +7,7 @@ import type {
 } from "@shared/local-agents";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Clock, Pause, Play, Square } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,6 +18,10 @@ import {
 import { fetchApi } from "../api/core";
 import { LocalModels } from "./LocalModels";
 import { VacancySearchPanel } from "./VacancySearchPanel";
+
+const CvLibraryPanel = lazy(() =>
+  import("./CvLibraryPanel").then((m) => ({ default: m.CvLibraryPanel })),
+);
 
 const tasks: AgentTask[] = ["discovery", "dry-run", "freezes"];
 const taskNames: Record<AgentTask, string> = {
@@ -333,7 +337,9 @@ export function AgentsPanel({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [tab, setTab] = useState<"tasks" | "models" | "search">(initialTab);
+  const [tab, setTab] = useState<"tasks" | "models" | "search" | "cv">(
+    initialTab,
+  );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[90dvh] w-[calc(100%_-_1.5rem)] max-w-2xl flex-col gap-3 overflow-y-auto rounded-xl p-4 sm:p-6">
@@ -369,11 +375,22 @@ export function AgentsPanel({
               >
                 Поиск
               </Button>
+              <Button
+                variant={tab === "cv" ? "default" : "outline"}
+                aria-pressed={tab === "cv"}
+                onClick={() => setTab("cv")}
+              >
+                Резюме
+              </Button>
             </div>
             {tab === "tasks" ? (
               <PanelBody />
             ) : tab === "models" ? (
               <LocalModels />
+            ) : tab === "cv" ? (
+              <Suspense fallback={<p>Загрузка…</p>}>
+                <CvLibraryPanel />
+              </Suspense>
             ) : (
               <VacancySearchPanel />
             )}
