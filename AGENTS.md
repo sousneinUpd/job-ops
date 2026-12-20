@@ -110,7 +110,7 @@ When adding a new extractor workspace under `extractors/`:
 
 ## Validation / Verification
 
-Before marking work complete, verify changes with the same checks used by CI.
+Run checks locally on the user’s PC where possible. The full CI-parity list is a single pre-merge gate for executable changes to main.
 
 ### Required CI-parity checks
 
@@ -134,7 +134,10 @@ CI runs on Node 22. If local behavior differs, verify with Node 22 before conclu
 
 ### Scope-specific checks
 
-- For focused changes, run targeted tests first (for touched files/modules), then still run the full CI-parity list above before finalizing.
+- Define the affected behavior from the diff. During development only run relevant test files or named cases when needed. No full suites on intermediate commits or worker branches.
+- Before merging a feature into main, the coordinator runs the full checks once on the integrated candidate. Reuse passing checks for unchanged code. For documentation-only edits, inspect the diff and validate affected links or instructions without running application tests.
+- Keep logs outside Git. Capture failed test names, expected vs actual and the first actionable error. Fix and rerun the failing cases plus directly affected coverage. Retry a whole suite only when the failure invalidated its results or a broad change warrants it.
+- Report brief counts and unresolved failures. Do not dump successful logs into chat or duplicate a completed CI run.
 - A change is considered valid only when all required checks pass without ignored failures.
 
 <!-- CODEGRAPH_START -->
