@@ -1,5 +1,5 @@
-import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { type ExecFileException, execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JSDOM, VirtualConsole } from "jsdom";
@@ -111,6 +111,56 @@ export async function readVacancy(url: string, checkActive = false) {
   );
 }
 
+const researchMessages = {
+  unavailable: "Не удалось запустить Codex CLI. Проверьте его установку.",
+  timeout: "Codex не успел завершить поиск. Попробуйте ещё раз.",
+  auth: "Codex требует входа в аккаунт. Проверьте авторизацию в Codex CLI.",
+  access:
+    "Сервис Codex отказал в доступе (403). Проверьте подключение к Codex и повторите поиск.",
+  rateLimit: "Достигнут лимит запросов Codex. Повторите поиск позже.",
+  network:
+    "Не удалось связаться с сервисом Codex. Проверьте интернет-соединение.",
+  invalidResponse:
+    "Codex вернул ответ в неподдерживаемом формате. Попробуйте ещё раз.",
+  failed: "Codex не смог завершить запрос. Попробуйте ещё раз.",
+} as const;
+
+export class ResearchError extends Error {
+  constructor(public readonly kind: keyof typeof researchMessages) {
+    super(researchMessages[kind]);
+    this.name = "ResearchError";
+  }
+}
+
+function classifyFailure(
+  err: ExecFileException,
+  stderr: string,
+): ResearchError {
+  if (err.killed || err.code === "ETIMEDOUT")
+    return new ResearchError("timeout");
+  if (err.code === "ENOENT" || err.code === "EACCES" || err.code === "EPERM")
+    return new ResearchError("unavailable");
+  if (
+    /\b401\s+Unauthorized\b|\bunauthenticated\b|not logged in|token (?:has )?expired|please (?:run codex login|log in)/i.test(
+      stderr,
+    )
+  )
+    return new ResearchError("auth");
+  if (
+    /\b403\s+Forbidden\b|\bstatus(?: code)?[:=]?\s*403\b|http_403/i.test(stderr)
+  )
+    return new ResearchError("access");
+  if (/\b429\b|rate limit|usage limit/i.test(stderr))
+    return new ResearchError("rateLimit");
+  if (
+    /workspace routing discovery failed|reconnecting|connection (?:refused|reset)|network error|dns error|error sending request/i.test(
+      stderr,
+    )
+  )
+    return new ResearchError("network");
+  return new ResearchError("failed");
+}
+
 export async function research(
   fields: string[],
   prompt: string,
@@ -118,7 +168,8 @@ export async function research(
 ) {
   const dir = await mkdtemp(join(tmpdir(), "jobops-interview-"));
   try {
-    const schema = join(dir, "answer.json");
+    const schema = join(dir, "schema.json");
+    const answer = join(dir, "answer.json");
     await writeFile(
       schema,
       JSON.stringify({
@@ -132,30 +183,41 @@ export async function research(
     );
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([k]) =>
-        /^(PATH|SystemRoot|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|HOME|HOMEDRIVE|HOMEPATH|CODEX_HOME|USERNAME|COMSPEC|PATHEXT|PROGRAMDATA|PROGRAMFILES)$/i.test(
+        /^(PATH|SystemRoot|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|HOME|HOMEDRIVE|HOMEPATH|CODEX_HOME|USERNAME|COMSPEC|PATHEXT|PROGRAMDATA|PROGRAMFILES|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR)$/i.test(
           k,
         ),
       ),
     );
-    const result = await new Promise<string>((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const child = execFile(
-        process.env.CODEX_APP_SERVER_BIN || "codex",
+        process.env.CODEX_APP_SERVER_BIN?.trim() || "codex",
         [
           ...(search ? ["--search"] : []),
+          "-a",
+          "never",
           "exec",
           "--ignore-user-config",
           "--ephemeral",
           "--skip-git-repo-check",
+          "--no-subagents",
           "-s",
           "read-only",
+          "--disable",
+          "shell_tool",
+          "--disable",
+          "apps",
+          "--disable",
+          "plugins",
+          "--disable",
+          "hooks",
           "-c",
-          "features.shell_tool=false",
-          "-c",
-          "web_search=" + (search ? '"live"' : '"disabled"'),
+          search ? 'web_search="live"' : 'web_search="disabled"',
           "-m",
           "gpt-6-luna",
           "--output-schema",
           schema,
+          "--output-last-message",
+          answer,
           "-",
         ],
         {
@@ -166,7 +228,8 @@ export async function research(
           maxBuffer: 3000000,
           encoding: "utf8",
         },
-        (err, out) => (err ? reject(Error("Codex failed")) : resolve(out)),
+        (err, _out, stderr) =>
+          err ? reject(classifyFailure(err, stderr)) : resolve(),
       );
       child.stdin
         ?.on("error", () => {})
@@ -175,15 +238,17 @@ export async function research(
             prompt,
         );
     });
-    const data = JSON.parse(result);
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(await readFile(answer, "utf8"));
+      if (!data || fields.some((k) => typeof data[k] !== "string"))
+        throw new Error("Invalid response");
+    } catch {
+      throw new ResearchError("invalidResponse");
+    }
     return Object.fromEntries(
-      fields.map((k) => [
-        k,
-        String(data[k] || "")
-          .trim()
-          .slice(0, 1800),
-      ]),
-    ) as Record<string, string>;
+      fields.map((k) => [k, String(data[k]).trim().slice(0, 1800)]),
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
