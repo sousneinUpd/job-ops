@@ -1,0 +1,42 @@
+import { notFound } from "@infra/errors";
+import { ok } from "@infra/http";
+import { db } from "@server/db";
+import { createCvLibrary } from "@server/services/local-tasks/cv-library";
+import { Router } from "express";
+
+export function cvRouter(
+  owner: () => { tenant: string; user: string; profile: string },
+) {
+  const router = Router();
+  let library: ReturnType<typeof createCvLibrary> | undefined;
+  function access() {
+    const identity = owner();
+    library ??= createCvLibrary(db.$client);
+    return { identity, service: library };
+  }
+  router.use((_req, res, next) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    next();
+  });
+  router.get("/", (_req, res) => {
+    const { identity, service } = access();
+    ok(res, service.list(identity));
+  });
+  router.post("/", (req, res) => {
+    const { identity, service } = access();
+    ok(res, service.add(identity, req.body));
+  });
+  router.post("/preview", (req, res) => {
+    const { identity, service } = access();
+    ok(res, service.preview(identity, req.body));
+  });
+  router.get("/:id/file", (req, res) => {
+    const { identity, service } = access();
+    const file = service.file(identity, req.params.id);
+    if (!file) throw notFound("Резюме не найдено");
+    res.setHeader("Content-Disposition", 'inline; filename="resume.pdf"');
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.type("application/pdf").send(file);
+  });
+  return router;
+}

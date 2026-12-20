@@ -453,6 +453,8 @@ export function createApp() {
   // keep a larger JSON limit scoped to this endpoint to allow the maximum
   // validated payload through to route-level validation.
   app.use("/api/jobs/:id/chat", express.json({ limit: "12mb" }));
+  // 5 MiB PDF + base64 overhead. Only the upload accepts large JSON.
+  app.post("/api/local-agents/cvs", express.json({ limit: "7mb" }));
   app.use(express.json());
 
   // Logging middleware

@@ -10,6 +10,7 @@ import { createLocalAgents } from "@server/services/local-tasks/runtime";
 import { getPrivateDataScope } from "@server/tenancy/private-scope";
 import { Router } from "express";
 import { z } from "zod";
+import { cvRouter } from "./local-cvs";
 import { modelRouter } from "./local-models";
 import { searchRoute } from "./vacancy-search";
 
@@ -61,6 +62,7 @@ function runtime() {
 }
 
 export const localAgentsRouter = Router();
+localAgentsRouter.use("/cvs", cvRouter(owner));
 localAgentsRouter.post(
   "/search",
   searchRoute(() => runtime().state(owner()).mode === "ready"),
