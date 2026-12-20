@@ -13,8 +13,10 @@ vi.mock("@server/services/position-check", () => ({
 vi.mock("@server/services/local-tasks/web-research", () => ({
   localWeb: vi.fn(),
 }));
-vi.mock("@server/services/interview-research", () => ({
-  ResearchError: class extends Error {},
+vi.mock("@server/services/interview-research", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@server/services/interview-research")
+  >()),
   readVacancy: vi.fn().mockRejectedValue(Error()),
   research: vi.fn(async () => ({
     company: "Acme",

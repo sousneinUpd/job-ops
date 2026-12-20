@@ -4,7 +4,10 @@ import { startServer, stopServer } from "./test-utils";
 vi.mock("@server/services/local-tasks/card-outline", () => ({
   localCardOutline: vi.fn(),
 }));
-vi.mock("@server/services/interview-research", () => ({
+vi.mock("@server/services/interview-research", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@server/services/interview-research")
+  >()),
   readVacancy: vi.fn().mockRejectedValue(Error()),
   research: vi.fn().mockRejectedValue(Error("Unexpected research")),
 }));
