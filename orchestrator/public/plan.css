@@ -80,10 +80,9 @@ i {
   background: #50545d;
   border-radius: 3px;
 }
-i:nth-child(-n + 4) {
+i:nth-child(-n + 5) {
   background: var(--green);
 }
-i:nth-child(5),
 i:nth-child(6) {
   background: var(--orange);
 }
