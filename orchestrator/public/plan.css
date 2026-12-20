@@ -80,10 +80,10 @@ i {
   background: #50545d;
   border-radius: 3px;
 }
-i:nth-child(-n + 5) {
+i:nth-child(-n + 6) {
   background: var(--green);
 }
-i:nth-child(6) {
+i:nth-child(7) {
   background: var(--orange);
 }
 .legend {
