@@ -1,3 +1,38 @@
+# JobOps для Windows · Android и Kotlin
+
+[Скачать последний выпуск](https://github.com/sousneinUpd/job-ops/releases/latest) · [Инструкция для ИИ-агента](WINDOWS-HANDOFF.md) · [Исходный JobOps](https://github.com/DaKheera47/job-ops)
+
+Этот форк помогает искать вакансии в РФ, СНГ и других странах, разбирать описания и вести собеседования на доске. База хранится на вашем ПК. При первом запуске отклики не отправляются.
+
+### Первый запуск
+
+1. Установите Node.js **22.22.1 или новее в линейке 22**. Для локального разбора также понадобится [Ollama для Windows](https://ollama.com/download/windows).
+2. В разделе **Assets** скачайте `JobOps-Windows-…zip` и соответствующий `.zip.sha256`. Поместите их в отдельную пустую папку. В PowerShell из этой папки выполните следующие команды.
+
+```powershell
+$zip = Get-Item -Path .\JobOps-Windows-*.zip -ErrorAction Stop
+if (@($zip).Count -ne 1) { throw 'Expected one Windows ZIP' }
+$expected = (Get-Content -LiteralPath "$($zip.FullName).sha256" -Raw -ErrorAction Stop).Trim().Split(' ')[0]
+if ((Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
+Expand-Archive -LiteralPath $zip.FullName -DestinationPath . -ErrorAction Stop
+Set-Location -LiteralPath $zip.BaseName
+```
+
+3. Выберите один из вариантов запуска из распакованной папки. Первый запуск требует интернета для установки зависимостей.
+
+| Режим | Команда PowerShell |
+| --- | --- |
+| Доска и поиск без загрузки модели | `.\scripts\Start-JobOps.ps1 -SkipModelDownload` |
+| С локальным разбором через Qwen3 4B, около 2,5 ГБ при первой загрузке | `.\scripts\Start-JobOps.ps1` |
+
+4. Когда появится адрес сервера, откройте [локальную панель](http://127.0.0.1:3005), создайте владельца и заполните свой профиль. Оставьте окно PowerShell открытым. Для остановки нажмите **Ctrl+C**.
+
+**Обновление.** Сохраните резервную копию папки `data` после остановки приложения. Проверьте новую версию на копии базы. Не передавайте архив рабочей папки вместе с базой, резюме или настройками почты. Делитесь ссылкой на выпуск.
+
+Ветка `main` содержит текущую разработку, `windows` указывает на последний опубликованный выпуск. Ниже сохранена документация оригинального проекта.
+
+---
+
 <div align="center">
 
 # Job<span>Ops</span>
