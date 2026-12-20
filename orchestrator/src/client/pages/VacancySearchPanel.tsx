@@ -6,6 +6,7 @@ import {
   type Region,
   regions,
   type SearchSettings,
+  type VacancyCheck,
 } from "@shared/discovery";
 import type { AgentState } from "@shared/local-agents";
 import {
@@ -31,6 +32,135 @@ const discoveryKey = ["local-agents", "discovery"] as const;
 const settingsKey = ["local-agents", "discovery", "settings"] as const;
 const viewedKey = [...discoveryKey, "viewed"] as const;
 type ViewChange = { url: string; viewed: boolean };
+const statusNames = {
+  open: "Открыта",
+  closed: "Закрыта",
+  unknown: "Статус неизвестен",
+};
+const regionNames = {
+  restricted: "Есть ограничения по региону",
+  review: "Уточнить регион",
+  worldwide: "По всему миру",
+  domestic: "Внутри страны",
+};
+
+function VacancyActions({
+  hit,
+  revision,
+  saved,
+  busy,
+  onAdd,
+}: {
+  hit: Opportunity;
+  revision: DiscoveryState["updatedAt"];
+  saved?: string;
+  busy: boolean;
+  onAdd: (hit: Opportunity) => void;
+}) {
+  const client = useQueryClient();
+  const check = useMutation({
+    mutationFn: () =>
+      fetchApi<VacancyCheck>("/local-agents/discovery/check", {
+        method: "POST",
+        body: JSON.stringify({ url: hit.url }),
+      }),
+  });
+  const result = check.data;
+  const [confirm, setConfirm] = useState(false);
+  const blocked =
+    hit.duplicate || !!saved || busy || (!hit.description && !hit.feedImport);
+  function proceed(value: VacancyCheck, confirmed: boolean) {
+    const current = client.getQueryData<DiscoveryState>(discoveryKey);
+    if (
+      !current ||
+      (current.updatedAt ?? null) !== revision ||
+      !current.hits.some((h) => h.url === hit.url && !h.duplicate) ||
+      value.state === "closed"
+    )
+      return;
+    if (
+      !confirmed &&
+      (value.state === "unknown" ||
+        value.region === "restricted" ||
+        value.region === "review")
+    ) {
+      setConfirm(true);
+      return;
+    }
+    setConfirm(false);
+    onAdd(hit);
+  }
+  function verify(save: boolean) {
+    setConfirm(false);
+    check.mutate(undefined, {
+      onSuccess: (value) => {
+        if (save) proceed(value, false);
+      },
+    });
+  }
+  function requestAdd() {
+    const age = result ? Date.now() - Date.parse(result.checked) : Number.NaN;
+    if (result && age >= 0 && age < 300000) proceed(result, confirm);
+    else verify(true);
+  }
+  return (
+    <>
+      {result && (
+        <output className="w-full text-xs break-words">
+          <strong>
+            {statusNames[result.state]} · {regionNames[result.region]}
+          </strong>
+          {" · "}
+          <time dateTime={result.checked}>
+            {new Date(result.checked).toLocaleString("ru-RU")}
+          </time>
+          <br />
+          {result.note} {result.reason}
+        </output>
+      )}
+      {check.isError && (
+        <p role="alert" className="w-full text-xs text-destructive">
+          Не удалось проверить вакансию. Повторите проверку.
+        </p>
+      )}
+      {confirm && (
+        <p role="alert" className="w-full text-xs">
+          Проверьте условия. Сохранить в «Создано» без отправки отклика?
+        </p>
+      )}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={check.isPending || busy}
+        onClick={() => verify(false)}
+      >
+        {check.isPending
+          ? "Проверяем…"
+          : result || check.isError
+            ? "Проверить ещё раз"
+            : "Проверить"}
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={blocked || check.isPending || result?.state === "closed"}
+        onClick={requestAdd}
+      >
+        {saved ??
+          (hit.duplicate
+            ? "Уже существует"
+            : confirm
+              ? "Сохранить без отклика"
+              : "Добавить в «Создано»")}
+      </Button>
+      {confirm && (
+        <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+          Отмена
+        </Button>
+      )}
+    </>
+  );
+}
 export function VacancySearchPanel() {
   const client = useQueryClient();
   const [draft, setDraft] = useState<SearchSettings | null>(null);
@@ -428,20 +558,14 @@ export function VacancySearchPanel() {
               </span>
             )}
             <div className="flex flex-wrap gap-1">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={
-                  h.duplicate ||
-                  !!saved[h.url] ||
-                  add.isPending ||
-                  (!h.description && !h.feedImport)
-                }
-                onClick={() => add.mutate(h)}
-              >
-                {saved[h.url] ??
-                  (h.duplicate ? "Уже существует" : "Добавить в «Создано»")}
-              </Button>
+              <VacancyActions
+                key={discovery.data?.updatedAt}
+                revision={discovery.data?.updatedAt ?? null}
+                hit={h}
+                busy={add.isPending}
+                saved={saved[h.url]}
+                onAdd={(hit) => add.mutate(hit)}
+              />
               <Button
                 size="sm"
                 variant="ghost"
