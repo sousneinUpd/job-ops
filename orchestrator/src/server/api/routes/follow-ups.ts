@@ -2,10 +2,11 @@ import { conflict, notFound, toAppError } from "@infra/errors";
 import { fail, ok } from "@infra/http";
 import { db, schema } from "@server/db";
 import { transitionStage } from "@server/services/applicationTracking";
+import { latestFreezes } from "@server/services/company-tracker";
 import { readVacancy, research } from "@server/services/interview-research";
 import { rejectionKinds } from "@server/services/rejection-kind";
 import { privateDataScopeFilter } from "@server/tenancy/private-scope";
-import { freezesCompany } from "@shared/availability";
+import { employerKey, freezesCompany } from "@shared/availability";
 import {
   type FollowUp,
   isoDay,
@@ -30,6 +31,7 @@ function list(): FollowUp[] {
     j = schema.jobs;
   const events = db
     .select({
+      eligible: expression<number>`(${j.outcome}='rejected' OR EXISTS (SELECT 1 FROM stage_events AS revision WHERE revision.application_id=${j.id} AND revision.rowid > stage_events.rowid AND json_extract(revision.metadata,'$.reasonCode')='review_status' AND NOT EXISTS (SELECT 1 FROM stage_events AS newer WHERE newer.application_id=revision.application_id AND newer.rowid>revision.rowid AND newer.to_stage='applied')))`,
       id: t.id,
       meta: t.metadata,
       from: t.fromStage,
@@ -47,7 +49,7 @@ function list(): FollowUp[] {
         privateDataScopeFilter(t),
         eq(t.toStage, "closed"),
         eq(t.outcome, "rejected"),
-        expression`(${j.outcome}='rejected' OR EXISTS (SELECT 1 FROM stage_events AS revision WHERE revision.application_id=${j.id} AND revision.rowid > stage_events.rowid AND json_extract(revision.metadata,'$.reasonCode')='review_status' AND NOT EXISTS (SELECT 1 FROM stage_events AS newer WHERE newer.application_id=revision.application_id AND newer.rowid>revision.rowid AND newer.to_stage='applied')))`,
+
         expression`coalesce(json_extract(${t.metadata}, '$.reasonCode'),'') <> 'undated_history'`,
       ),
     )
@@ -59,7 +61,23 @@ function list(): FollowUp[] {
   const seen = new Set<string>();
   const rows: FollowUp[] = [];
   const kind = rejectionKinds();
-  for (const { meta, from, ...event } of events) {
+  const holds = latestFreezes(
+    events.map((e, i) => ({
+      id: e.id,
+      job: e.jobId,
+      company: employerKey(e.company, e.jobId),
+      at: e.occurredAt,
+      from: e.from,
+      meta: e.meta,
+      kind: kind(e.id, e.url, e.from, e.meta),
+      months: (read.get(e.id) as { months: number } | undefined)?.months ?? 6,
+      order: -i,
+    })),
+  );
+  for (const { meta, from, eligible, ...event } of events) {
+    const hold = holds.get(employerKey(event.company, event.jobId));
+    if (hold && hold.event !== event.id) continue;
+    if (!eligible && !hold) continue;
     if (seen.has(event.jobId)) continue;
     seen.add(event.jobId);
     if (kind(event.id, event.url, from, meta) !== "personal") continue;
@@ -71,7 +89,8 @@ function list(): FollowUp[] {
     const phase = m?.rejectionStage || from || "";
     if (
       m?.reasonCode === "position_only" ||
-      (!["", "applied", "created"].includes(phase) &&
+      (!hold &&
+        !["", "applied", "created"].includes(phase) &&
         !freezesCompany(phase, m?.note || "", m?.reasonCode))
     )
       continue;

@@ -22,6 +22,7 @@ type Meta = {
 };
 type Vacancy = { id: string; name: string; link: string };
 type Hold = {
+  at: number;
   until: string | null;
   job: string;
   event: string;
@@ -49,31 +50,49 @@ export function splitAttempts(events: Event[]) {
   }
   return attempts;
 }
-export function companyHold(
-  e: Event,
-  kind: Kind,
-  months = 6,
+// Recompute in rejection order so correcting a date or duration also updates reminders.
+export function latestFreezes(
+  events: {
+    id: string;
+    job: string;
+    company: string;
+    at: number;
+    from: string | null;
+    meta: unknown;
+    kind: Kind;
+    months: number;
+    order: number;
+  }[],
   today = isoDay(Date.now()),
-): Hold | null {
-  const m = meta(e),
-    stage = m.rejectionStage || e.from || "",
-    reason = m.note?.trim() || "";
-  if (
-    kind !== "personal" ||
-    e.stage !== "closed" ||
-    e.outcome !== "rejected" ||
-    m.eventType === "note"
-  )
-    return null;
-  if (!freezesCompany(stage, reason, m.reasonCode)) return null;
-  if (months <= 0) return null;
-  if (m.reasonCode === "undated_history")
-    return { until: null, job: e.job, event: e.id, stage, reason };
-  const date = isoDay(e.at * 1000),
-    until = plusMonths(date, months);
-  return date <= today && until > today
-    ? { until, job: e.job, event: e.id, stage, reason }
-    : null;
+) {
+  const latest = new Map<string, Hold>();
+  for (const e of [...events].sort(
+    (a, b) => a.at - b.at || a.order - b.order,
+  )) {
+    const m = (e.meta || {}) as Meta;
+    const date = isoDay(e.at * 1000);
+    if (e.kind !== "personal" || m.eventType === "note" || date > today)
+      continue;
+    const stage = m.rejectionStage || e.from || "",
+      reason = m.note?.trim() || "";
+    const prev = latest.get(e.company);
+    const renewing = !!prev && (prev.until === null || date < prev.until);
+    if (!freezesCompany(stage, reason, m.reasonCode, renewing)) continue;
+    const until =
+      m.reasonCode === "undated_history" && e.months > 0
+        ? null
+        : plusMonths(date, e.months);
+    if (until === null && prev?.until && prev.until > today) continue;
+    latest.set(e.company, {
+      until,
+      at: e.at,
+      job: e.job,
+      event: e.id,
+      stage,
+      reason,
+    });
+  }
+  return latest;
 }
 export function companyTree(
   scope: string,
@@ -123,8 +142,25 @@ export function companyTree(
   const link = sql.prepare(
     "insert into attempt_events values(?,?) on conflict(event_id) do update set attempt_id=excluded.attempt_id where attempt_id<>excluded.attempt_id",
   );
-  const byJob = new Map<string, Event[]>(),
-    holds = new Map<string, Hold>();
+  const byJob = new Map<string, Event[]>();
+  const sources = new Map(jobs.map((j) => [j.id, j]));
+  const today = isoDay(Date.now());
+  const holds = latestFreezes(
+    events.flatMap((e, order) => {
+      const job = sources.get(e.job);
+      if (!job || e.stage !== "closed" || e.outcome !== "rejected") return [];
+      return [
+        {
+          ...e,
+          order,
+          company: employerKey(job.name, job.id),
+          kind: kind(e.id, job.link, e.from, e.meta),
+          months: Number(months?.get(e.id) ?? 6),
+        },
+      ];
+    }),
+    today,
+  );
   for (const e of events) {
     const group = byJob.get(e.job) || [];
     group.push(e);
@@ -144,18 +180,6 @@ export function companyTree(
         add.run(id, job.id);
         for (const e of group) {
           link.run(e.id, id);
-          if (e.stage !== "closed") continue;
-          const hold = companyHold(
-            e,
-            kind(e.id, job.link, e.from, e.meta),
-            Number(months?.get(e.id) ?? 6),
-          );
-          if (
-            hold &&
-            (!holds.has(companyId) ||
-              (hold.until ?? "") > (holds.get(companyId)?.until || ""))
-          )
-            holds.set(companyId, hold);
         }
         const next = groups[i + 1]?.[0];
         const data = JSON.parse(
@@ -180,13 +204,14 @@ export function companyTree(
             .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity)),
         };
       });
-      return { job: job.id, companyId, attempts };
+      const hold = holds.get(key);
+      return {
+        job: job.id,
+        companyId,
+        attempts,
+        hold: hold && (!hold.until || hold.until > today) ? hold : null,
+      };
     });
   const rows: ReturnType<typeof project> = sql.transaction(project)();
-  return new Map(
-    rows.map((row) => [
-      row.job,
-      { ...row, hold: holds.get(row.companyId) || null },
-    ]),
-  );
+  return new Map(rows.map((row) => [row.job, row]));
 }

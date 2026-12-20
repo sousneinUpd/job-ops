@@ -390,6 +390,51 @@ it("tracks a freeze per rejection, reschedules and records repeat applications",
     const corrected = (await tree()).get(id)?.hold?.until;
     expect(corrected).toBeTruthy();
     expect((await request(schedule)).rows[0].due).toBe(corrected);
+    const next = await request("interviews", {
+      url: "https://hh.ru/vacancy/657",
+      company: "Тестбанк",
+    });
+    const nextPath = "jobs/" + next.id + "/stages";
+    await request(nextPath, { toStage: "applied" });
+    expect((await tree()).get(next.id)).toMatchObject({
+      stage: "applied",
+      bucket: "board",
+      hold: { event: second.id },
+    });
+    await request(nextPath, {
+      toStage: "closed",
+      outcome: "rejected",
+      metadata: { rejectionStage: "applied", note: "Отказ без собеседования" },
+    });
+    expect((await tree()).get(next.id)?.hold?.until).toBe(corrected);
+    expect(
+      (await request(schedule)).rows.map((r: { id: string }) => r.id),
+    ).toEqual([second.id]);
+    await request(nextPath, { toStage: "applied" });
+    await request(nextPath, { toStage: "recruiter_screen" });
+    const renewed = await request(nextPath, {
+      toStage: "closed",
+      outcome: "rejected",
+      metadata: { rejectionStage: "recruiter_screen" },
+    });
+    const newHold = (await tree()).get(id)?.hold;
+    expect(newHold?.event).toBe(renewed.id);
+    expect(newHold?.until).not.toBe(corrected);
+    expect(
+      (await request(schedule)).rows.map((r: { id: string }) => r.id),
+    ).toEqual([renewed.id]);
+    await request(
+      "jobs/" + next.id + "/events/" + renewed.id,
+      {
+        metadata: {
+          reasonCode: "position_only",
+          rejectionStage: "recruiter_screen",
+          eventType: "status_update",
+        },
+      },
+      "PATCH",
+    );
+    expect((await tree()).get(id)?.hold?.event).toBe(second.id);
     await request("interviews/watch", { action: "vacancy", id });
     expect((await tree()).get(sibling.id)?.hold).toBeNull();
     expect((await tree()).get(sibling.id)?.bucket).toBe("matching");

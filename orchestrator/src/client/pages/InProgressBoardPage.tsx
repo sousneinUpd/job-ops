@@ -165,6 +165,16 @@ export const InProgressBoardPage: React.FC = () => {
     .map((c) => {
       const hold = watch.rows.get(c.job.id)?.hold;
       if (!hold) return c;
+      const active = cases
+        .get(c.job.id)
+        ?.find(
+          (item) =>
+            watch.section(item) === "board" &&
+            item.stage !== "closed" &&
+            item.stage !== "created" &&
+            (item.latestEventAt ?? 0) >= hold.at,
+        );
+      if (active) return active;
       return (
         cases
           .get(c.job.id)

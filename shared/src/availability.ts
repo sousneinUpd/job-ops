@@ -182,6 +182,7 @@ export function freezesCompany(
   stage: string,
   reason: string,
   code?: string | null,
+  renewing = false,
 ) {
   if (code === "position_only") return false;
   if (code === "company_failure") return true;
@@ -191,6 +192,11 @@ export function freezesCompany(
     )
   )
     return false;
+  if (
+    renewing &&
+    ["recruiter_screen", "hiring_manager_screen", "onsite"].includes(stage)
+  )
+    return true;
   if (
     ["recruiter_screen", "hiring_manager_screen"].includes(stage) &&
     /опыт|experience/i.test(reason)

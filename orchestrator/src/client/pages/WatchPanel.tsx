@@ -44,6 +44,7 @@ type Row = {
   companyId: string;
   attempts: Timeline[];
   hold: {
+    at: number;
     event: string;
     until: string | null;
     job: string;
