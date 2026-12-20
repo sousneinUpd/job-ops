@@ -47,3 +47,11 @@ export const defaultSearch: SearchSettings = {
   includeLeads: true,
   keywords: "",
 };
+
+export type VacancyCheck = {
+  state: "open" | "closed" | "unknown";
+  note: string;
+  checked: string;
+  region: "restricted" | "review" | "worldwide" | "domestic";
+  reason: string;
+};

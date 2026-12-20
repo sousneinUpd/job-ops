@@ -1,9 +1,10 @@
-import { badRequest, forbidden, unauthorized } from "@infra/errors";
+import { badRequest, conflict, forbidden, unauthorized } from "@infra/errors";
 import { ok } from "@infra/http";
 import { logger } from "@infra/logger";
 import { getJobOpsAppConfig } from "@server/config/app-mode";
 import { isDemoMode } from "@server/config/demo";
 import { db } from "@server/db";
+import { checkOpportunity } from "@server/services/local-tasks/check-opportunity";
 import { searchSettingsSchema } from "@server/services/local-tasks/regional-search";
 import { createLocalAgents } from "@server/services/local-tasks/runtime";
 import { getPrivateDataScope } from "@server/tenancy/private-scope";
@@ -84,6 +85,37 @@ localAgentsRouter
       throw badRequest("Проверьте регионы, страны и ключевые слова.");
     ok(res, runtime().searchSettings(identity, parsed.data));
   });
+const checkSchema = z.object({ url: z.string().url().max(2000) }).strict();
+const checking = new Set<string>();
+localAgentsRouter.post("/discovery/check", async (req, res, next) => {
+  try {
+    const identity = owner();
+    const parsed = checkSchema.safeParse(req.body);
+    if (Object.keys(req.query).length || !parsed.success)
+      throw badRequest("Проверьте ссылку на вакансию.");
+    const agents = runtime();
+    if (agents.state(identity).mode !== "ready")
+      throw conflict("Возобновите работу агентов.");
+    const snapshot = agents.discovery(identity);
+    const hit = snapshot.hits.find((item) => item.url === parsed.data.url);
+    if (!hit)
+      throw conflict("Вакансии нет в текущей подборке. Обновите результаты.");
+    const key = JSON.stringify(identity);
+    if (checking.has(key)) throw conflict("Дождитесь окончания проверки.");
+    checking.add(key);
+    try {
+      const result = await checkOpportunity(hit);
+      if (agents.discovery(identity).updatedAt !== snapshot.updatedAt)
+        throw conflict("Подборка изменилась. Повторите проверку.");
+      res.setHeader("Cache-Control", "no-store");
+      ok(res, result);
+    } finally {
+      checking.delete(key);
+    }
+  } catch (error) {
+    next(error);
+  }
+});
 const viewedSchema = z
   .object({
     url: z.string().url(),
