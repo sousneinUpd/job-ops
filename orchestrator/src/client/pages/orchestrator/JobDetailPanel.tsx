@@ -1,4 +1,5 @@
 import * as api from "@client/api";
+import { fetchApi } from "@client/api/core";
 import {
   JobBriefPane,
   JobDescriptionPanel,
@@ -79,6 +80,7 @@ import {
   safeFilenamePart,
 } from "@/lib/utils";
 import type { FilterTab } from "./constants";
+import { recipientReview, sameRecipient } from "./recipient-review";
 import type { SelectedJobLoadState } from "./useOrchestratorData";
 
 interface JobDetailPanelProps {
@@ -138,9 +140,33 @@ function OutreachDraft({
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<ReturnType<
+    typeof recipientReview
+  > | null>(null);
+  const [reviewed, setReviewed] = useState(false);
+  const [company, setCompany] = useState("");
+  const notesRef = useRef("");
+  const [notesLoaded, setNotesLoaded] = useState(false);
 
   useEffect(() => {
     let ignore = false;
+    void fetchApi<{
+      job: { employer: string };
+      details: Record<string, string>;
+    }>("/interviews/" + jobId)
+      .then(({ job, details }) => {
+        if (ignore) return;
+        const current = recipientReview(details, "");
+        setCompany(job.employer);
+        current.differs = recipientReview(details, notesRef.current).differs;
+        setReview(current);
+        setEmail(current.email);
+        setUsername(current.telegram);
+      })
+      .catch(() => {
+        if (!ignore)
+          showErrorToast(null, "Не удалось загрузить контакты карточки");
+      });
     void api
       .getJobNotes(jobId)
       .then((notes) => {
@@ -155,14 +181,19 @@ function OutreachDraft({
           )
           .map((note) => note.content)
           .join("\n");
-        const address = verified.match(
-          /(?:^|[\s:])([\w.+-]+@[\w.-]+\.[a-z]{2,})(?=$|[\s.,;])/im,
-        )?.[1];
-        const telegramHandle = verified.match(
-          /^\s*(?:Telegram|Телеграм|ТГ)\s*:\s*@([a-z0-9_]{5,32})\s*$/im,
-        )?.[1];
-        if (address) setEmail((current) => current || address);
-        if (telegramHandle) setUsername((current) => current || telegramHandle);
+        notesRef.current = verified;
+        setNotesLoaded(true);
+        setReview((current) =>
+          current
+            ? {
+                ...current,
+                differs: recipientReview(
+                  { mail: current.email, tg: current.telegram },
+                  verified,
+                ).differs,
+              }
+            : current,
+        );
       })
       .catch(() => {
         if (!ignore)
@@ -206,7 +237,7 @@ function OutreachDraft({
         }}
       >
         {busy
-          ? "Codex готовит черновик…"
+          ? "Готовлю черновик…"
           : draft
             ? "Переписать черновик"
             : "Apply · подготовить прямой отклик"}
@@ -219,67 +250,129 @@ function OutreachDraft({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
+          <p className="text-sm">
+            Контакт · {review?.name || "Имя не указано"} · {company}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Источник Telegram: {review?.telegramUrl || "не указан"} · Email:{" "}
+            {review?.emailUrl || "не указан"}
+          </p>
+          {review?.differs && (
+            <p className="text-sm text-amber-600">
+              Контакты в заметках отличаются от карточки. Проверьте получателя.
+            </p>
+          )}
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={reviewed}
+              onChange={(event) => setReviewed(event.target.checked)}
+            />
+            Я проверил получателя и источник
+          </label>
           <div className="flex flex-wrap gap-2">
             <input
               aria-label="Рабочий Telegram HR"
               placeholder="@username"
               className="rounded border border-border bg-transparent p-1 text-sm"
               value={username}
-              onChange={(event) => setUsername(event.target.value)}
+              onChange={(event) => {
+                setUsername(event.target.value);
+                setReviewed(false);
+              }}
             />
             <input
               aria-label="Рабочий email HR"
               placeholder="email HR"
               className="rounded border border-border bg-transparent p-1 text-sm"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setReviewed(false);
+              }}
             />
           </div>
           <div className="flex flex-wrap gap-2">
-            {telegram && (
-              <Button asChild size="sm" variant="outline">
-                <a href={telegram} rel="noreferrer">
-                  Открыть черновик в Telegram
-                </a>
-              </Button>
-            )}
-            {mail && (
-              <Button
-                size="sm"
-                disabled={busy || !draft.trim()}
-                onClick={async () => {
-                  if (
-                    !window.confirm(
-                      "Отправить письмо на " + address + " с выбранным CV?",
-                    )
-                  )
-                    return;
-                  setBusy(true);
-                  try {
-                    await api.sendJobGmail(jobId, {
-                      to: address,
-                      subject: title,
-                      body: draft,
-                    });
-                    toast.success(
-                      "Gmail подтвердил отправку. Вакансия отмечена Applied.",
-                    );
-                    onSent();
-                  } catch (error) {
-                    showErrorToast(error, "Gmail не подтвердил отправку");
-                  } finally {
-                    setBusy(false);
+            {telegram &&
+              review &&
+              notesLoaded &&
+              (!(review.differs || !sameRecipient(review.telegram, handle)) ||
+                reviewed) && (
+                <Button asChild size="sm" variant="outline">
+                  <a href={telegram} rel="noreferrer">
+                    Открыть черновик в Telegram
+                  </a>
+                </Button>
+              )}
+            {mail &&
+              review &&
+              notesLoaded &&
+              (!(review.differs || !sameRecipient(review.email, address)) ||
+                reviewed) && (
+                <Button
+                  size="sm"
+                  disabled={
+                    busy ||
+                    !draft.trim() ||
+                    !notesLoaded ||
+                    !review ||
+                    ((review.differs ||
+                      !sameRecipient(review.email, address)) &&
+                      !reviewed)
                   }
-                }}
-              >
-                Отправить через Gmail с CV
-              </Button>
-            )}
-            {mail && (
-              <Button asChild size="sm" variant="outline">
-                <a href={mail}>Открыть черновик письма</a>
-              </Button>
-            )}
+                  onClick={async () => {
+                    if (
+                      !window.confirm(
+                        "Отправить письмо на " + address + " с выбранным CV?",
+                      )
+                    )
+                      return;
+                    setBusy(true);
+                    try {
+                      const latest = await fetchApi<{
+                        details: Record<string, string>;
+                      }>("/interviews/" + jobId);
+                      if (
+                        !review ||
+                        !sameRecipient(
+                          latest.details.mail || "",
+                          review.email,
+                        ) ||
+                        (latest.details.name || "") !== review.name
+                      ) {
+                        toast.error(
+                          "Контакт в карточке изменился. Обновите страницу и проверьте получателя.",
+                        );
+                        return;
+                      }
+                      await api.sendJobGmail(jobId, {
+                        to: address,
+                        subject: title,
+                        body: draft,
+                      });
+                      toast.success(
+                        "Gmail подтвердил отправку. Вакансия отмечена Applied.",
+                      );
+                      onSent();
+                    } catch (error) {
+                      showErrorToast(error, "Gmail не подтвердил отправку");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Отправить через Gmail с CV
+                </Button>
+              )}
+            {mail &&
+              review &&
+              notesLoaded &&
+              (!(review.differs || !sameRecipient(review.email, address)) ||
+                reviewed) && (
+                <Button asChild size="sm" variant="outline">
+                  <a href={mail}>Открыть черновик письма</a>
+                </Button>
+              )}
           </div>
           {(telegram || mail) && (
             <p className="text-xs text-muted-foreground">

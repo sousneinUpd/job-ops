@@ -144,12 +144,15 @@ function Contacts({
       setPending(false);
     }
   }
-  async function search(button: HTMLButtonElement) {
+  async function search(button: HTMLButtonElement, web = false) {
     setConfirmation(undefined);
     setPending(true);
     try {
       if (id) {
-        await post("/" + id, { action: "hr", outlineProvider: provider });
+        await post("/" + id, {
+          action: web ? "hr-web" : "hr",
+          outlineProvider: provider,
+        });
         await refresh?.();
         return;
       }
@@ -184,6 +187,17 @@ function Contacts({
           <UserRound className="size-4 text-primary" />
           <h3 className="font-semibold">Контакты HR</h3>
         </div>
+        {id && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || searching}
+            onClick={(e) => void search(e.currentTarget, true)}
+          >
+            Веб · локальная модель
+          </Button>
+        )}
         <Button
           variant="outline"
           type="button"
@@ -207,7 +221,7 @@ function Contacts({
       </div>
       <p className="text-xs text-muted-foreground">
         {provider === "local"
-          ? "Локальный поиск проверяет текст и страницу вакансии. Для веб-поиска выберите Codex в поле «Разбор»."
+          ? "Локальный поиск проверяет вакансию. В сохранённой карточке «Веб» ищет публичные контакты по компании и предлагает их для проверки."
           : "Codex ищет контакты HR в интернете."}
       </p>
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1.25fr]">
@@ -905,6 +919,15 @@ export function InterviewDialog({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">Зарплаты Android в компании</h3>
               <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || !!d.state}
+                onClick={() => update("salary-web")}
+              >
+                Веб · локальная модель
+              </Button>
+              <Button
                 size="sm"
                 variant="outline"
                 disabled={busy || !!d.state}
@@ -915,9 +938,12 @@ export function InterviewDialog({
             </div>
             <p className="text-xs text-muted-foreground">
               {provider === "local"
-                ? "Только опубликованные вилки из сохранённых Android-вакансий компании с явно указанным грейдом. Для веб-поиска выберите Codex в поле «Разбор»."
-                : "Codex ищет зарплаты Android-разработчиков компании в интернете."}
+                ? "«Локально» проверяет сохранённые вакансии. «Веб» ищет по названию компании в Bing, hh.ru и Хабр Карьере. Модель проверяет найденный текст на компьютере."
+                : "Если Codex недоступен, JobOps попробует веб-поиск с локальной моделью."}
             </p>
+            {d.salaryNote && (
+              <p className="text-sm break-words">{d.salaryNote}</p>
+            )}
             {["middle", "senior"].map((k) => (
               <p key={k}>
                 <b className="capitalize">{k}</b> ·{" "}
@@ -925,6 +951,7 @@ export function InterviewDialog({
                   (d.salaryAt
                     ? "Нет подтверждённых данных"
                     : "Нет данных")}{" "}
+                {d[k + "Source"] && <small>{d[k + "Source"]} </small>}
                 {d[k + "Url"] && (
                   <a
                     href={d[k + "Url"]}
