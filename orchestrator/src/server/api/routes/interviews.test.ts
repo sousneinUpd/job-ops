@@ -10,7 +10,11 @@ vi.mock("@server/services/position-check", () => ({
     url: "",
   }),
 }));
+vi.mock("@server/services/local-tasks/web-research", () => ({
+  localWeb: vi.fn(),
+}));
 vi.mock("@server/services/interview-research", () => ({
+  ResearchError: class extends Error {},
   readVacancy: vi.fn().mockRejectedValue(Error()),
   research: vi.fn(async () => ({
     company: "Acme",
@@ -102,6 +106,36 @@ it("creates without inference, deduplicates, enriches and keeps application date
       ),
     );
     expect(vi.mocked(research).mock.calls.length).toBe(calls);
+    const { localWeb } = await import(
+      "@server/services/local-tasks/web-research"
+    );
+    const { ResearchError } = await import(
+      "@server/services/interview-research"
+    );
+    vi.mocked(research).mockRejectedValueOnce(new ResearchError("access"));
+    vi.mocked(localWeb).mockResolvedValueOnce({
+      senior: "300000 ₽",
+      seniorUrl: url,
+    });
+    await request(path, { action: "salary", outlineProvider: "codex" });
+    await vi.waitFor(async () =>
+      expect((await request(path)).details.senior).toBe("300000 ₽"),
+    );
+    vi.mocked(localWeb).mockResolvedValueOnce({});
+    await request(path, { action: "salary-web" });
+    await vi.waitFor(async () =>
+      expect((await request(path)).details.salaryNote).toContain("Предыдущие"),
+    );
+    expect((await request(path)).details.senior).toBe("300000 ₽");
+    vi.mocked(localWeb).mockResolvedValueOnce({
+      telegram: "@another_hr",
+      telegramUrl: url,
+    });
+    await request(path, { action: "hr-web" });
+    await vi.waitFor(async () =>
+      expect((await request(path)).details.telegram).toBe("@another_hr"),
+    );
+    expect((await request(path)).details.tg).toBe("@myhr");
     const stages = "jobs/" + id + "/stages";
     const date = first.events[0].occurredAt - 86400;
     const ev = await request(stages, { toStage: "applied", occurredAt: date });

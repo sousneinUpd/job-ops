@@ -15,9 +15,15 @@ import {
   rejectionOrder,
   transitionStage,
 } from "@server/services/applicationTracking";
-import { readVacancy, research } from "@server/services/interview-research";
+import {
+  ResearchError,
+  readVacancy,
+  research,
+} from "@server/services/interview-research";
 import { localContacts, salaryEvidence } from "@server/services/local-research";
 import { localCardOutline } from "@server/services/local-tasks/card-outline";
+import { WebIssue } from "@server/services/local-tasks/web-evidence";
+import { localWeb } from "@server/services/local-tasks/web-research";
 import { archived, rejectionKinds } from "@server/services/rejection-kind";
 import {
   analyzeVacancy,
@@ -135,21 +141,34 @@ async function findContacts(
   }
   return found;
 }
-function startHR(id: string, provider: Provider, preview?: Promise<Info>) {
+function startHR(
+  id: string,
+  provider: Provider,
+  preview?: Promise<Info>,
+  web = false,
+) {
   if (searching.has(id)) return;
   searching.add(id);
   save(id, { hrState: "Ищу контакты", hrError: "", hrQueued: "" });
   void (async () => {
     const job = await jobs.getJobById(id);
     if (!job) return;
-    const result = await (preview ??
-      findContacts(
-        provider,
-        job.jobUrl,
-        job.title,
-        job.employer,
-        job.jobDescription || "",
-      ));
+    const result: Info = web
+      ? {
+          telegram: "",
+          email: "",
+          telegramUrl: "",
+          emailUrl: "",
+          ...(await localWeb(job.employer, "hr", job.jobUrl)),
+        }
+      : await (preview ??
+          findContacts(
+            provider,
+            job.jobUrl,
+            job.title,
+            job.employer,
+            job.jobDescription || "",
+          ));
     const latest = await jobs.getJobById(id);
     if (!latest) return;
     if (
@@ -169,20 +188,22 @@ function startHR(id: string, provider: Provider, preview?: Promise<Info>) {
       hrAt: new Date().toISOString(),
       hrState: "",
     };
-    if (!current.tg && !current.mail) {
+    if (!web && !current.tg && !current.mail) {
       patch.tg = result.telegram;
       patch.mail = result.email;
     }
     save(id, patch);
   })()
-    .catch(async () => {
+    .catch(async (err) => {
       if (await jobs.getJobById(id))
         save(id, {
           hrState: "",
           hrError:
-            provider === "local"
-              ? "Не удалось прочитать страницу. Вставьте текст вакансии."
-              : "Не удалось найти HR через Codex. Повторите поиск.",
+            err instanceof WebIssue || err instanceof ResearchError
+              ? err.message
+              : provider === "local"
+                ? "Не удалось прочитать страницу. Вставьте текст вакансии."
+                : "Не удалось найти HR через Codex. Повторите поиск.",
         });
     })
     .finally(() => searching.delete(id))
@@ -361,6 +382,16 @@ async function run(
     save(id, { state: "", error: "Укажите компанию для поиска." });
     return;
   }
+  if (action === "salary-web") {
+    save(id, {
+      state: "Проверяю открытые источники",
+      salaryNote: "",
+      error: "",
+    });
+    const data = await localWeb(company, "salary", job.jobUrl);
+    if (await unchanged()) saveSalary(id, data, "Веб · локальная модель");
+    return;
+  }
   if (provider === "local") {
     const j = schema.jobs;
     const rows = db
@@ -378,6 +409,9 @@ async function run(
     const evidence = salaryEvidence(rows);
     save(id, {
       ...evidence,
+      salaryNote: "Поиск по сохранённым вакансиям",
+      ...(evidence.middle ? { middleSource: "Из базы" } : {}),
+      ...(evidence.senior ? { seniorSource: "Из базы" } : {}),
       salaryAt: new Date().toISOString(),
       state: "",
       error: Object.keys(evidence).length
@@ -393,22 +427,72 @@ async function run(
   });
   save(id, { state: "Ищу зарплаты Android", error: "" });
   const keys = ["middle", "senior"];
-  const data = await research(
-    keys.flatMap((k) => [k, k + "Url"]),
-    "Выполни веб-поиск. Для каждого результата верни точную публичную ссылку на источник в соответствующем поле Url. Без подтверждающего источника поле оставь пустым. " +
-      "Найди отдельно зарплаты Middle и Senior Android именно в этой компании. Только данные с явным грейдом и платформой Android. Укажи валюту, период, регион, год и gross/net если известны, отметь самоотчёт. Не используй AI-оценки или рынок в целом." +
-      " Данные: " +
-      context,
-    true,
-  );
-  for (const key of keys) {
-    if (!valid(data[key + "Url"])) data[key] = data[key + "Url"] = "";
+  let data: Info;
+  try {
+    data = await research(
+      keys.flatMap((k) => [k, k + "Url"]),
+      "Выполни веб-поиск. Для каждого результата верни точную публичную ссылку на источник в соответствующем поле Url. Без подтверждающего источника поле оставь пустым. " +
+        "Найди отдельно зарплаты Middle и Senior Android именно в этой компании. Только данные с явным грейдом и платформой Android. Укажи валюту, период, регион, год и gross/net если известны, отметь самоотчёт. Не используй AI-оценки или рынок в целом." +
+        " Данные: " +
+        context,
+      true,
+    );
+  } catch (err) {
+    if (!(err instanceof ResearchError)) throw err;
+    if (!(await unchanged())) return;
+    save(id, {
+      state: "Codex недоступен. Проверяю открытые источники локально",
+      salaryNote: err.message,
+    });
+    try {
+      const fallback = await localWeb(company, "salary", job.jobUrl);
+      if (await unchanged())
+        saveSalary(id, fallback, "Веб · локальная модель", err.message);
+    } catch (failure) {
+      save(id, {
+        state: "",
+        salaryNote:
+          err.message +
+          " " +
+          (failure instanceof WebIssue
+            ? failure.message
+            : "Локальный поиск недоступен.") +
+          " Предыдущие данные сохранены.",
+      });
+    }
+    return;
   }
-  save(id, {
-    ...data,
-    salaryAt: new Date().toISOString(),
-    state: "",
-  });
+  if (await unchanged()) saveSalary(id, data, "Codex");
+}
+function saveSalary(id: string, data: Info, source: string, notice = "") {
+  const patch: Info = { state: "", salaryAt: new Date().toISOString() };
+  const missing = [];
+  for (const key of ["middle", "senior"]) {
+    const url = data[key + "Url"];
+    if (
+      !valid(url) ||
+      !/[0-9]/.test(data[key] || "") ||
+      !/(?:[₽€$£₸]|руб|тенге|RUB|USD|EUR|KZT)/i.test(data[key] || "")
+    ) {
+      missing.push(key);
+      continue;
+    }
+    patch[key] = data[key];
+    patch[key + "Url"] = url;
+    patch[key + "Source"] = source;
+  }
+  patch.salaryNote = [
+    notice,
+    source + ".",
+    missing.length
+      ? "Нет новых подтверждённых данных для " +
+        missing.join(", ") +
+        ". Предыдущие значения сохранены."
+      : "Оба грейда найдены.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  save(id, patch);
 }
 function launch(
   id: string,
@@ -420,14 +504,16 @@ function launch(
   save(id, { state: "Подготовка", error: "" });
   active.add(id);
   void run(id, action, provider, source)
-    .catch(async () => {
+    .catch(async (err) => {
       if (await jobs.getJobById(id))
         save(id, {
           state: "",
           error:
-            provider === "local"
-              ? "Не удалось разобрать вакансию локально. Проверьте текст, режим агентов и модели."
-              : "Ошибка Codex. Проверьте вход и повторите поиск.",
+            err instanceof WebIssue || err instanceof ResearchError
+              ? err.message
+              : provider === "local"
+                ? "Не удалось разобрать вакансию локально. Проверьте текст, режим агентов и модели."
+                : "Ошибка Codex. Проверьте вход и повторите поиск.",
         });
     })
     .finally(() => {
@@ -744,6 +830,8 @@ interviewsRouter.post("/:id", async (req, res) => {
           "parse",
           "read",
           "salary",
+          "salary-web",
+          "hr-web",
           "hr",
           "structure",
           "apply-outline",
@@ -754,6 +842,10 @@ interviewsRouter.post("/:id", async (req, res) => {
         jobDescription: z.string().trim().max(40000).optional(),
       })
       .parse(req.body);
+    if (action === "hr-web") {
+      startHR(job.id, "local", undefined, true);
+      return ok(res, { saved: true });
+    }
     if (action === "hr") {
       startHR(job.id, outlineProvider);
       return ok(res, { saved: true });
