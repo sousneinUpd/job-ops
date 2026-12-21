@@ -78,6 +78,7 @@ export async function prepareGmailApplication(
     subject: string;
     body: string;
   },
+  selected?: { pdf: Buffer; attachmentName: string },
 ) {
   const email = process.env.JOBOPS_GMAIL_SMTP_EMAIL?.trim();
   const password = process.env.JOBOPS_GMAIL_SMTP_PASSWORD?.trim();
@@ -104,6 +105,10 @@ export async function prepareGmailApplication(
     transport = { kind: "oauth", accessToken: auth.accessToken };
   }
 
+  if (selected) {
+    const raw = encodeApplicationEmail({ ...input, ...selected });
+    return { raw, transport, attachmentName: selected.attachmentName };
+  }
   const resume = chooseLocalApplicationResume(job);
   if (!resume) throw badRequest("Не настроено резюме для этой вакансии.");
   const attachmentName = basename(resume.path);

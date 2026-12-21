@@ -22,8 +22,22 @@ export type PlanRow = {
   description?: string;
 };
 export type PlanResult = {
+  review: string;
   rows: (Pick<PlanRow, "id" | "title" | "company" | "draft" | "channels"> & {
     cv: { id: string; title: string; version: number } | null;
     issues: string[];
   })[];
+};
+
+export type DeliveryRow = Pick<
+  PlanRow,
+  "id" | "title" | "company" | "draft" | "channels"
+> & {
+  cv: { id: string; title: string; version: number };
+  status: Partial<
+    Record<PlanChannel, "manual" | "sent" | "unknown" | "failed" | "pending">
+  >;
+  note: string;
+  createdAt?: string;
+  sentAt?: Partial<Record<PlanChannel, string>>;
 };
