@@ -1,3 +1,4 @@
+import type { DeliveryRow } from "@shared/application-plan";
 import { employerKey } from "@shared/availability";
 import {
   type ApplicationStage,
@@ -19,6 +20,7 @@ import {
 import { fetchJobFromUrl } from "../api/admin";
 import { fetchApi } from "../api/core";
 import { transitionJobStage, updateJobStageEvent } from "../api/jobs";
+import { DeliveryActions } from "./DeliveryActions";
 import {
   RejectionEditor,
   type RejectionTarget,
@@ -467,6 +469,15 @@ export function InterviewDialog({
         ? 2500
         : false,
   });
+  const history = useQuery({
+    queryKey: ["jobs", "delivery", id],
+    enabled: !creating && !!id,
+    retry: false,
+    queryFn: () =>
+      fetchApi<DeliveryRow | null>(
+        "/local-agents/plans/history/" + encodeURIComponent(id || ""),
+      ),
+  });
   const data = query.data;
   const d = data?.details || {};
   const job = data?.job;
@@ -743,6 +754,9 @@ export function InterviewDialog({
             </div>
           )}
           {sections}
+          {history.data && (
+            <DeliveryActions key={history.data.id} rows={[history.data]} />
+          )}
           <Contacts
             provider={provider}
             id={id}
