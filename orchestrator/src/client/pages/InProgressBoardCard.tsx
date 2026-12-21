@@ -51,6 +51,9 @@ export const InProgressBoardCard: React.FC<InProgressBoardCardProps> = ({
   onAttempts,
   onDetails,
 }) => {
+  const stacked = Boolean(
+    onPlan && onDetails && (contact?.tg || contact?.mail),
+  );
   const salary = displaySalary(job.salary) || displaySalary(pay);
 
   return (
@@ -125,7 +128,10 @@ export const InProgressBoardCard: React.FC<InProgressBoardCardProps> = ({
         {controls}
       </div>
       <div
-        className="flex flex-wrap items-center gap-1 mt-1.5 border-t border-border/70 pt-1.5"
+        className={cn(
+          "items-center gap-1 mt-1.5 border-t border-border/70 pt-1.5",
+          stacked ? "grid grid-cols-[1.4fr_1fr]" : "flex flex-wrap",
+        )}
         data-board-card-menu=""
       >
         {onPlan && (
@@ -133,7 +139,10 @@ export const InProgressBoardCard: React.FC<InProgressBoardCardProps> = ({
             type="button"
             data-board-card-menu=""
             size="sm"
-            className="h-7 flex-auto px-2 text-xs"
+            className={cn(
+              "h-7 flex-auto px-2 text-xs",
+              stacked && "min-w-0 px-0 text-[clamp(9px,6.6cqw,12px)]",
+            )}
             onClick={onPlan}
           >
             Откликнуться
@@ -142,7 +151,10 @@ export const InProgressBoardCard: React.FC<InProgressBoardCardProps> = ({
         {onDetails && (
           <Button
             type="button"
-            className="flex-1 h-7 min-w-0 text-xs px-1 bg-primary/10 text-primary hover:bg-primary/20"
+            className={cn(
+              "flex-1 h-7 min-w-0 text-xs px-1 bg-primary/10 text-primary hover:bg-primary/20",
+              stacked && "col-span-2 row-start-2 w-full",
+            )}
             onClick={onDetails}
           >
             Детали
@@ -154,7 +166,11 @@ export const InProgressBoardCard: React.FC<InProgressBoardCardProps> = ({
               <Button
                 type="button"
                 variant="outline"
-                className="inline-flex h-7 px-1.5 text-xs"
+                className={cn(
+                  "inline-flex h-7 px-1.5 text-xs",
+                  stacked &&
+                    "col-start-2 row-start-1 min-w-0 px-0 text-[clamp(9px,6.6cqw,12px)]",
+                )}
               >
                 Контакты
               </Button>
