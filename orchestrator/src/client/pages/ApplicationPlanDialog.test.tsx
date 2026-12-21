@@ -113,7 +113,7 @@ it("requires explicit approval after preview and keeps the selected manual chann
 it("uses the saved base even when the vacancy is unverified and the model is offline", async () => {
   const row = {
     id: "1",
-    title: "Mobile",
+    title: "Senior Android Developer (Kotlin) · Jobs_IT",
     company: "Example",
     market: "ru",
     description: "Ищем опыт Compose",
@@ -133,11 +133,18 @@ it("uses the saved base even when the vacancy is unverified and the model is off
   renderWithQueryClient(<ApplicationPlanDialog ids={["1"]} close={() => {}} />);
   await screen.findByText("Общее сопроводительное · RU");
   fireEvent.click(await screen.findByText("Создать сопроводительное"));
-  const field = screen.getByLabelText("Текст: Mobile") as HTMLTextAreaElement;
+  const field = screen.getByLabelText(
+    "Текст: Senior Android Developer (Kotlin) · Jobs_IT",
+  ) as HTMLTextAreaElement;
   await waitFor(() =>
     expect(field.value).toContain("Разработал UI на Compose."),
   );
-  expect(field.value).not.toMatch(/Откликаюсь на вакансию|Mobile|Example/);
+  expect(field.value).toContain(
+    "Заинтересовала ваша вакансия Senior Android Developer.",
+  );
+  expect(field.value).not.toMatch(
+    /Откликаюсь на вакансию|Jobs_IT|Kotlin|Example/,
+  );
   expect(field.value).toContain("Привет!");
   expect(field.value).not.toContain("Java");
 });
