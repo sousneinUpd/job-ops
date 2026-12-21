@@ -41,3 +41,71 @@ it("previews edited selections without sending and clears the result on edits", 
   fireEvent.change(draft, { target: { value: "Again" } });
   await waitFor(() => expect(screen.queryByText("Нет резюме")).toBeNull());
 });
+
+it("requires explicit approval after preview and keeps the selected manual channels", async () => {
+  const api = vi.mocked(fetchApi);
+  api.mockClear();
+  const row = {
+    id: "42",
+    company: "Example",
+    market: "ru",
+    title: "Mobile",
+    draft: "Hello",
+    channels: { email: "hr@example.org", hh: "https://hh.ru/vacancy/1" },
+    warning: "",
+  };
+  const cv = { id: "v", title: "CV", version: 1, market: "ru", language: "ru" };
+  api.mockImplementation(async (path) => {
+    if (path.endsWith("options")) return [row];
+    if (path.endsWith("cvs")) return [cv];
+    if (path.endsWith("preview"))
+      return {
+        review: "token",
+        rows: [
+          {
+            ...row,
+            cv,
+            issues: ["Нет свежего подтверждения, что вакансия открыта."],
+          },
+        ],
+      };
+    if (path.endsWith("dispatch"))
+      return {
+        rows: [
+          {
+            ...row,
+            cv,
+            status: { email: "sent", hh: "manual" },
+            note: "Accepted",
+          },
+        ],
+      };
+    throw Error("Unexpected request");
+  });
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  try {
+    renderWithQueryClient(
+      <ApplicationPlanDialog ids={["42"]} close={() => {}} />,
+    );
+    await screen.findByLabelText("Текст: Mobile");
+    fireEvent.click(screen.getByText("Проверить без отправки"));
+    const send = await screen.findByRole("button", {
+      name: /Отправить через Gmail/,
+    });
+    expect(send).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/Я проверил/));
+    fireEvent.click(send);
+    expect(api.mock.calls.some(([p]) => p.endsWith("dispatch"))).toBe(false);
+    fireEvent.click(send);
+    expect(await screen.findByText("Accepted")).toBeTruthy();
+    expect(screen.getByText("Подтвердить отправку")).toBeTruthy();
+    expect(api.mock.calls.filter(([p]) => p.endsWith("dispatch"))).toHaveLength(
+      1,
+    );
+  } finally {
+    confirm.mockRestore();
+  }
+});

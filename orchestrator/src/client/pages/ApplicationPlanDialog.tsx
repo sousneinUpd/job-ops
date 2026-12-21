@@ -1,10 +1,11 @@
 import type {
+  DeliveryRow,
   PlanChannel,
   PlanInput,
   PlanResult,
   PlanRow,
 } from "@shared/application-plan";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,6 +16,8 @@ import {
 } from "@/components/ui/dialog";
 import { fetchApi, fetchBlobApi } from "../api/core";
 import type { CvVersion } from "./CvLibraryPanel";
+import { CvLibraryPanel } from "./CvLibraryPanel";
+import { DeliveryActions } from "./DeliveryActions";
 
 const channels: PlanChannel[] = ["telegram", "email", "hh", "site"];
 const labels: Record<PlanChannel, string> = {
@@ -62,9 +65,19 @@ export function ApplicationPlanDialog({
     setOverrides({});
   }
   const [result, setResult] = useState<PlanResult | null>(null);
+  const [reviewed, setReviewed] = useState<{
+    input: PlanInput;
+    review: string;
+  } | null>(null);
+  const [delivered, setDelivered] = useState<DeliveryRow[]>([]);
+  const [attempted, setAttempted] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const client = useQueryClient();
   const revision = useRef(0);
   const invalidate = () => {
     setResult(null);
+    setReviewed(null);
+    setConfirmed(false);
     revision.current++;
   };
   const selection = (row: PlanRow): Selection =>
@@ -104,7 +117,21 @@ export function ApplicationPlanDialog({
           };
         return r;
       });
-      setResult({ rows: checked });
+      setResult({ ...data, rows: checked });
+      setReviewed({ input: variables.input, review: data.review });
+    },
+  });
+  const dispatch = useMutation({
+    mutationFn: async (plan: { input: PlanInput; review: string }) =>
+      fetchApi<{ rows: DeliveryRow[] }>("/local-agents/plans/dispatch", {
+        method: "POST",
+        body: JSON.stringify({ ...plan, confirm: true }),
+      }),
+    onSuccess: (data) => {
+      setDelivered(data.rows);
+    },
+    onSettled: () => {
+      client.invalidateQueries({ queryKey: ["jobs"] });
     },
   });
   const rows = options.data ?? [];
@@ -112,6 +139,22 @@ export function ApplicationPlanDialog({
   const matching = (cvs.data ?? []).filter(
     (cv) => cv.market === market && cv.language === language,
   );
+  const importCv = useMutation({
+    mutationFn: () =>
+      fetchApi<CvVersion>("/local-agents/plans/import-resume", {
+        method: "POST",
+        body: JSON.stringify({ id: ids[0], language }),
+      }),
+    onSuccess: (cv) => {
+      setMarket(cv.market);
+      setLanguage(cv.language);
+      resetPdf();
+      setCvId(cv.id);
+      invalidate();
+      void client.invalidateQueries({ queryKey: ["local-agents", "cvs"] });
+    },
+  });
+  const [library, setLibrary] = useState(false);
   const [facts, setFacts] = useState("");
   const letter = useMutation({
     mutationFn: async ({ row }: { row: PlanRow; at: number }) => {
@@ -150,7 +193,7 @@ export function ApplicationPlanDialog({
     },
   });
   const submit = () => {
-    setResult(null);
+    invalidate();
     preview.mutate({
       revision: revision.current,
       input: {
@@ -190,8 +233,9 @@ export function ApplicationPlanDialog({
           </p>
         )}
         <DialogDescription>
-          Только проверка. Ничего не отправится, статус на доске не изменится.
-          При закрытии правки сбросятся.
+          Сначала выберите резюме и каналы, затем проверьте письмо. Gmail
+          отправит письма только после подтверждения. Telegram, hh.ru и сайт —
+          вручную.
         </DialogDescription>
         <div className="flex flex-wrap gap-2">
           {(["manual", "auto"] as const).map((m) => (
@@ -209,283 +253,388 @@ export function ApplicationPlanDialog({
             </Button>
           ))}
         </div>
-        {options.isLoading && <p>Загрузка вакансий…</p>}
-        {(options.error || cvs.error) && (
-          <p role="alert">{options.error?.message || cvs.error?.message}</p>
+        {attempted && dispatch.isPending && (
+          <output>
+            Идёт подготовка каналов. Результат сохранится в деталях вакансии.
+          </output>
         )}
-        <div className="my-3 grid gap-2 sm:grid-cols-3">
-          <label>
-            Рынок
-            <select
-              className="w-full rounded border bg-background"
-              value={market}
-              onChange={(e) => {
-                const value = e.target.value as PlanInput["market"];
-                setMarket(value);
-                setLanguage(value === "ru" ? "ru" : "en");
-                resetPdf();
-                invalidate();
-              }}
-            >
-              <option value="ru">Россия</option>
-              <option value="international">Международный</option>
-            </select>
-          </label>
-          <label>
-            Язык
-            <select
-              className="w-full rounded border bg-background"
-              value={language}
-              onChange={(e) => {
-                setLanguage(e.target.value as PlanInput["language"]);
-                resetPdf();
-                invalidate();
-              }}
-            >
-              <option value="ru">Русский</option>
-              <option value="en">English</option>
-            </select>
-          </label>
-          <label>
-            Резюме
-            <select
-              className="w-full rounded border bg-background"
-              value={cvId}
-              onChange={(e) => {
-                setCvId(e.target.value);
-                invalidate();
-              }}
-            >
-              <option value="">Авто по компании</option>
-              {matching.map((cv) => (
-                <option key={cv.id} value={cv.id}>
-                  {cv.title} · v{cv.version}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        {!matching.length && !cvs.isPending && (
-          <p className="text-sm text-muted-foreground">
-            Нет PDF для этого выбора. Загрузите файл в «Агенты» → «Резюме».
-          </p>
-        )}
-        <label className="text-sm">
-          Факты для локального черновика · необязательно
-          <textarea
-            className="mt-1 w-full rounded-md border bg-background p-2"
-            maxLength={1200}
-            value={facts}
-            onChange={(e) => {
-              setFacts(e.target.value);
-              invalidate();
-            }}
-            placeholder="Первая строка — представление. Далее по одному достижению на строку."
-          />
-        </label>
-        {letter.isError && <p role="alert">{letter.error.message}</p>}
-        <div className="flex gap-3 text-sm">
-          <button type="button" onClick={() => selectAll(true)}>
-            Выбрать все
-          </button>
-          <button type="button" onClick={() => selectAll(false)}>
-            Снять выбор
-          </button>
-        </div>
-        {rows.length > 1 && (
-          <div className="flex flex-wrap gap-2 text-sm">
-            <span>Каналы для выбранных</span>
-            {channels.map((c) => {
-              const available = selected.filter((r) => r.channels[c]);
-              if (!available.length) return null;
-              const checked = available.every((r) =>
-                selection(r).channels.includes(c),
-              );
-              return (
-                <label key={c} className="flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => {
-                      setEdits((old) => ({
-                        ...old,
-                        ...Object.fromEntries(
-                          available.map((r) => {
-                            const item = selection(r);
-                            return [
-                              r.id,
-                              {
-                                ...item,
-                                channels: checked
-                                  ? item.channels.filter((k) => k !== c)
-                                  : [...new Set([...item.channels, c])],
-                              },
-                            ];
-                          }),
-                        ),
-                      }));
-                      invalidate();
-                    }}
-                  />
-                  {labels[c]} ({available.length})
-                </label>
-              );
-            })}
-          </div>
-        )}
-        {rows.map((row) => {
-          const item = selection(row);
-          return (
-            <article key={row.id} className="my-3 space-y-2 rounded border p-3">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={item.selected}
-                  onChange={(e) => update(row, { selected: e.target.checked })}
-                />
-                {row.title} · {row.company}
+        {!attempted && (
+          <>
+            {options.isLoading && <p>Загрузка вакансий…</p>}
+            {(options.error || cvs.error) && (
+              <p role="alert">{options.error?.message || cvs.error?.message}</p>
+            )}
+            <div className="my-3 grid gap-2 sm:grid-cols-3">
+              <label>
+                Рынок
+                <select
+                  className="w-full rounded border bg-background"
+                  value={market}
+                  onChange={(e) => {
+                    const value = e.target.value as PlanInput["market"];
+                    setMarket(value);
+                    setLanguage(value === "ru" ? "ru" : "en");
+                    resetPdf();
+                    invalidate();
+                  }}
+                >
+                  <option value="ru">Россия</option>
+                  <option value="international">Международный</option>
+                </select>
               </label>
-              {row.warning && <p className="text-sm">{row.warning}</p>}
-              {item.selected && (
-                <>
-                  {rows.length > 1 && matching.length > 0 && (
-                    <label className="block text-sm">
-                      PDF для этой вакансии
-                      <select
-                        className="w-full rounded border bg-background p-1"
-                        value={overrides[row.id] || ""}
-                        onChange={(e) => {
-                          setOverrides({
-                            ...overrides,
-                            [row.id]: e.target.value,
-                          });
+              <label>
+                Язык
+                <select
+                  className="w-full rounded border bg-background"
+                  value={language}
+                  onChange={(e) => {
+                    setLanguage(e.target.value as PlanInput["language"]);
+                    resetPdf();
+                    invalidate();
+                  }}
+                >
+                  <option value="ru">Русский</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+              <label>
+                Резюме
+                <select
+                  className="w-full rounded border bg-background"
+                  value={cvId}
+                  onChange={(e) => {
+                    setCvId(e.target.value);
+                    invalidate();
+                  }}
+                >
+                  <option value="">Авто по компании</option>
+                  {matching.map((cv) => (
+                    <option key={cv.id} value={cv.id}>
+                      {cv.title} · v{cv.version}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setLibrary(!library);
+                invalidate();
+              }}
+            >
+              {library ? "Вернуться к плану" : "Загрузить или обновить резюме"}
+            </Button>
+            {!matching.length &&
+              !cvs.isPending &&
+              (market === "ru") === (language === "ru") && (
+                <Button
+                  variant="outline"
+                  disabled={importCv.isPending}
+                  onClick={() => importCv.mutate()}
+                >
+                  Импортировать настроенный PDF · {language.toUpperCase()}
+                </Button>
+              )}
+            {importCv.isError && <p role="alert">{importCv.error.message}</p>}{" "}
+            {library && <CvLibraryPanel />}
+            {!matching.length && !cvs.isPending && (
+              <p className="text-sm text-muted-foreground">
+                Нет PDF для выбранного рынка и языка. Добавьте резюме выше.
+              </p>
+            )}
+            <label className="text-sm">
+              Сопроводительное письмо · для генерации укажите свои достижения
+              или введите готовый текст под вакансией
+              <textarea
+                className="mt-1 w-full rounded-md border bg-background p-2"
+                maxLength={1200}
+                value={facts}
+                onChange={(e) => {
+                  setFacts(e.target.value);
+                  invalidate();
+                }}
+                placeholder="Первая строка — представление. Далее по одному достижению на строку."
+              />
+            </label>
+            {letter.isError && <p role="alert">{letter.error.message}</p>}
+            <div className="flex gap-3 text-sm">
+              <button type="button" onClick={() => selectAll(true)}>
+                Выбрать все
+              </button>
+              <button type="button" onClick={() => selectAll(false)}>
+                Снять выбор
+              </button>
+            </div>
+            {rows.length > 1 && (
+              <div className="flex flex-wrap gap-2 text-sm">
+                <span>Каналы для выбранных</span>
+                {channels.map((c) => {
+                  const available = selected.filter((r) => r.channels[c]);
+                  if (!available.length) return null;
+                  const checked = available.every((r) =>
+                    selection(r).channels.includes(c),
+                  );
+                  return (
+                    <label key={c} className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setEdits((old) => ({
+                            ...old,
+                            ...Object.fromEntries(
+                              available.map((r) => {
+                                const item = selection(r);
+                                return [
+                                  r.id,
+                                  {
+                                    ...item,
+                                    channels: checked
+                                      ? item.channels.filter((k) => k !== c)
+                                      : [...new Set([...item.channels, c])],
+                                  },
+                                ];
+                              }),
+                            ),
+                          }));
                           invalidate();
                         }}
-                      >
-                        <option value="">Как в настройках группы</option>
-                        {matching.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.title} · v{v.version}
-                          </option>
-                        ))}
-                      </select>
+                      />
+                      {labels[c]} ({available.length})
                     </label>
-                  )}
-                  {facts.trim() && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={letter.isPending}
-                      onClick={() =>
-                        letter.mutate({ row, at: revision.current })
+                  );
+                })}
+              </div>
+            )}
+            {rows.map((row) => {
+              const item = selection(row);
+              return (
+                <article
+                  key={row.id}
+                  className="my-3 space-y-2 rounded border p-3"
+                >
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={item.selected}
+                      onChange={(e) =>
+                        update(row, { selected: e.target.checked })
                       }
-                    >
-                      {letter.isPending && letter.variables.row.id === row.id
-                        ? "Подготовка…"
-                        : item.draft
-                          ? "Переписать локально"
-                          : "Подготовить локально"}
-                    </Button>
-                  )}
-                  <textarea
-                    maxLength={12000}
-                    rows={4}
-                    placeholder="Введите сопроводительное письмо"
-                    aria-label={`Текст: ${row.title}`}
-                    className="w-full rounded border bg-background p-2"
-                    value={item.draft}
-                    onChange={(e) => update(row, { draft: e.target.value })}
-                  />
-                  <div className="space-y-1">
-                    {channels.map((channel) => (
-                      <label
-                        key={channel}
-                        className="flex items-center gap-2 text-sm [overflow-wrap:anywhere]"
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={!row.channels[channel]}
-                          checked={item.channels.includes(channel)}
-                          onChange={(e) =>
-                            update(row, {
-                              channels: e.target.checked
-                                ? [...item.channels, channel]
-                                : item.channels.filter((c) => c !== channel),
-                            })
+                    />
+                    {row.title} · {row.company}
+                  </label>
+                  {row.warning && <p className="text-sm">{row.warning}</p>}
+                  {item.selected && (
+                    <>
+                      {rows.length > 1 && matching.length > 0 && (
+                        <label className="block text-sm">
+                          PDF для этой вакансии
+                          <select
+                            className="w-full rounded border bg-background p-1"
+                            value={overrides[row.id] || ""}
+                            onChange={(e) => {
+                              setOverrides({
+                                ...overrides,
+                                [row.id]: e.target.value,
+                              });
+                              invalidate();
+                            }}
+                          >
+                            <option value="">Как в настройках группы</option>
+                            {matching.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.title} · v{v.version}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={letter.isPending || !facts.trim()}
+                          onClick={() =>
+                            letter.mutate({ row, at: revision.current })
                           }
-                        />
-                        {labels[channel]} ·{" "}
-                        {row.channels[channel] || "нет контакта"}
-                      </label>
+                        >
+                          {letter.isPending &&
+                          letter.variables.row.id === row.id
+                            ? "Подготовка…"
+                            : item.draft
+                              ? "Переписать локально"
+                              : "Создать сопроводительное"}
+                        </Button>
+                      }
+                      <textarea
+                        maxLength={12000}
+                        rows={4}
+                        placeholder="Введите сопроводительное письмо"
+                        aria-label={`Текст: ${row.title}`}
+                        className="w-full rounded border bg-background p-2"
+                        value={item.draft}
+                        onChange={(e) => update(row, { draft: e.target.value })}
+                      />
+                      <div className="space-y-1">
+                        {channels.map((channel) => (
+                          <label
+                            key={channel}
+                            className="flex items-center gap-2 text-sm [overflow-wrap:anywhere]"
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={!row.channels[channel]}
+                              checked={item.channels.includes(channel)}
+                              onChange={(e) =>
+                                update(row, {
+                                  channels: e.target.checked
+                                    ? [...item.channels, channel]
+                                    : item.channels.filter(
+                                        (c) => c !== channel,
+                                      ),
+                                })
+                              }
+                            />
+                            {labels[channel]} ·{" "}
+                            {row.channels[channel] || "нет контакта"}
+                          </label>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </article>
+              );
+            })}
+            {selected.some((r) => !selection(r).channels.length) && (
+              <p role="alert">
+                Выберите хотя бы один канал у каждой отмеченной вакансии.
+              </p>
+            )}
+            <Button
+              disabled={
+                !selected.length ||
+                selected.some((r) => !selection(r).channels.length) ||
+                preview.isPending ||
+                letter.isPending
+              }
+              onClick={submit}
+            >
+              Проверить без отправки
+            </Button>
+            {pdf.isError && <p role="alert">{pdf.error.message}</p>}
+            {preview.isError && <p role="alert">{preview.error.message}</p>}
+            {result && (
+              <section aria-live="polite" className="mt-4 space-y-3">
+                <h3 className="font-semibold">Результат проверки</h3>
+                {result.rows.map((row) => (
+                  <article key={row.id} className="rounded border p-3">
+                    <h4>
+                      {row.title} · {row.company}
+                    </h4>
+                    <p>
+                      {row.cv
+                        ? `${row.cv.title} · v${row.cv.version}`
+                        : "Резюме не найдено"}
+                    </p>
+                    {row.cv && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => row.cv && pdf.mutate(row.cv.id)}
+                      >
+                        Открыть PDF
+                      </Button>
+                    )}
+                    <p className="whitespace-pre-wrap">{row.draft}</p>
+                    {channels.map(
+                      (c) =>
+                        row.channels[c] && (
+                          <p key={c}>
+                            {labels[c]} · {row.channels[c]}
+                          </p>
+                        ),
+                    )}
+                    {row.issues.map((issue) => (
+                      <p
+                        className="text-sm text-amber-600"
+                        role="alert"
+                        key={issue}
+                      >
+                        {issue}
+                      </p>
                     ))}
+                  </article>
+                ))}
+                {mode === "manual" && reviewed && !attempted && (
+                  <div className="space-y-2">
+                    <label className="flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={confirmed}
+                        onChange={(e) => setConfirmed(e.target.checked)}
+                      />
+                      Я проверил, что вакансии открыты, и сверил адресатов и
+                      письма.
+                    </label>
+                    <Button
+                      disabled={
+                        !confirmed ||
+                        !result.rows.length ||
+                        result.rows.some(
+                          (r) =>
+                            !r.cv ||
+                            !r.draft.trim() ||
+                            !Object.values(r.channels).some(Boolean) ||
+                            r.issues.some((issue) =>
+                              /Вакансия закрыта|Уже есть попытка Gmail|Нет адресата|Данные изменились/.test(
+                                issue,
+                              ),
+                            ),
+                        ) ||
+                        dispatch.isPending
+                      }
+                      onClick={() => {
+                        const recipients = result.rows
+                          .flatMap((r) =>
+                            Object.entries(r.channels)
+                              .filter(([, v]) => !!v)
+                              .map(([k, v]) => r.title + " · " + k + ": " + v),
+                          )
+                          .join("\n");
+                        if (
+                          !window.confirm(
+                            (result.rows.some((r) => r.channels.email)
+                              ? "Отправить письма через Gmail сейчас? Остальные каналы откроются для ручной отправки."
+                              : "Сохранить план для ручной отправки? Сообщения не отправятся.") +
+                              "\n" +
+                              recipients,
+                          )
+                        )
+                          return;
+                        setAttempted(true);
+                        dispatch.mutate(reviewed);
+                      }}
+                    >
+                      {result.rows.some((r) => r.channels.email)
+                        ? "Отправить через Gmail · " +
+                          result.rows.filter((r) => r.channels.email).length
+                        : "Подготовить ручную отправку"}
+                    </Button>
                   </div>
-                </>
-              )}
-            </article>
-          );
-        })}
-        {selected.some((r) => !selection(r).channels.length) && (
+                )}
+              </section>
+            )}
+          </>
+        )}
+        {dispatch.isError && (
           <p role="alert">
-            Выберите хотя бы один канал у каждой отмеченной вакансии.
+            {dispatch.error.message} Проверьте журнал в деталях вакансии и папку
+            «Отправленные» перед повтором.
           </p>
         )}
-        <Button
-          disabled={
-            !selected.length ||
-            selected.some((r) => !selection(r).channels.length) ||
-            preview.isPending ||
-            letter.isPending
-          }
-          onClick={submit}
-        >
-          Проверить без отправки
-        </Button>
-        {pdf.isError && <p role="alert">{pdf.error.message}</p>}
-        {preview.isError && <p role="alert">{preview.error.message}</p>}
-        {result && (
-          <section aria-live="polite" className="mt-4 space-y-3">
-            <h3 className="font-semibold">Результат проверки</h3>
-            {result.rows.map((row) => (
-              <article key={row.id} className="rounded border p-3">
-                <h4>
-                  {row.title} · {row.company}
-                </h4>
-                <p>
-                  {row.cv
-                    ? `${row.cv.title} · v${row.cv.version}`
-                    : "Резюме не найдено"}
-                </p>
-                {row.cv && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => row.cv && pdf.mutate(row.cv.id)}
-                  >
-                    Открыть PDF
-                  </Button>
-                )}
-                <p className="whitespace-pre-wrap">{row.draft}</p>
-                {channels.map(
-                  (c) =>
-                    row.channels[c] && (
-                      <p key={c}>
-                        {labels[c]} · {row.channels[c]}
-                      </p>
-                    ),
-                )}
-                {row.issues.map((issue) => (
-                  <p
-                    className="text-sm text-amber-600"
-                    role="alert"
-                    key={issue}
-                  >
-                    {issue}
-                  </p>
-                ))}
-              </article>
-            ))}
-          </section>
-        )}
+        {!!delivered.length && <DeliveryActions rows={delivered} />}
       </DialogContent>
     </Dialog>
   );
