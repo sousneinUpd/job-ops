@@ -455,6 +455,7 @@ export function createApp() {
   app.use("/api/jobs/:id/chat", express.json({ limit: "12mb" }));
   // 5 MiB PDF + base64 overhead. Only the upload accepts large JSON.
   app.post("/api/local-agents/cvs", express.json({ limit: "7mb" }));
+  app.post("/api/local-agents/plans/preview", express.json({ limit: "3mb" }));
   app.use(express.json());
 
   // Logging middleware

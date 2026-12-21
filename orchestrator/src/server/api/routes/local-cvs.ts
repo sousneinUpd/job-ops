@@ -2,6 +2,7 @@ import { notFound } from "@infra/errors";
 import { ok } from "@infra/http";
 import { db } from "@server/db";
 import { createCvLibrary } from "@server/services/local-tasks/cv-library";
+import { employerKey } from "@shared/availability";
 import { Router } from "express";
 
 export function cvRouter(
@@ -28,7 +29,12 @@ export function cvRouter(
   });
   router.post("/preview", (req, res) => {
     const { identity, service } = access();
-    ok(res, service.preview(identity, req.body));
+    const input = req.body;
+    const company =
+      typeof input?.company === "string" && input.company.trim()
+        ? employerKey(input.company, "preview")
+        : input?.company;
+    ok(res, service.preview(identity, { ...input, company }));
   });
   router.get("/:id/file", (req, res) => {
     const { identity, service } = access();

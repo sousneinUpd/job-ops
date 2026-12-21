@@ -48,6 +48,7 @@ interviewsRouter.use("/follow-ups", followUpsRouter);
 const sql = db.$client;
 type Info = Record<string, string>;
 const active = new Set<string>();
+export { info as interviewInfo };
 function info(id: string): Info {
   sql.exec(
     "CREATE TABLE IF NOT EXISTS interview_info(job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, data TEXT NOT NULL)",
