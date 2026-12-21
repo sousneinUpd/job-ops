@@ -26,6 +26,7 @@ import {
 import { cn } from "@/lib/utils";
 import * as api from "../api";
 import { AgentsPanel } from "./AgentsPanel";
+import { ApplicationPlanDialog } from "./ApplicationPlanDialog";
 import { companyMatches, employerTerms } from "./company-search";
 import { FollowUps, followKey } from "./FollowUps";
 import { InProgressBoardCard } from "./InProgressBoardCard";
@@ -41,6 +42,7 @@ import {
 } from "./RejectionDialog";
 import {
   CompanyAttempts,
+  holdText,
   useWatch,
   WatchMenu,
   WatchNav,
@@ -217,6 +219,14 @@ export const InProgressBoardPage: React.FC = () => {
         ),
       )
     : companies;
+  const [planIds, setPlanIds] = React.useState<string[] | null>(null);
+  function planFor(id: string) {
+    const ids = (cases.get(id) ?? [])
+      .filter((c) => c.stage === "created" && !c.job.appliedAt)
+      .map((c) => c.job.id);
+    return ids.length ? () => setPlanIds(ids) : undefined;
+  }
+  const planHold = planIds && watch.rows.get(planIds[0])?.hold;
   const [attemptId, showAttempts] = React.useState<string | null>(null);
   const isLoading = boardQuery.isPending;
 
@@ -407,6 +417,7 @@ export const InProgressBoardPage: React.FC = () => {
             cards={cards}
             open={setDetail}
             cases={cases}
+            planFor={planFor}
             show={showAttempts}
           />
         ) : isLoading ? (
@@ -477,6 +488,7 @@ export const InProgressBoardPage: React.FC = () => {
                                 key={job.id}
                                 pending={pending}
                                 count={watch.count(cases.get(job.id) || [])}
+                                onPlan={planFor(job.id)}
                                 onAttempts={() => showAttempts(job.id)}
                                 controls={
                                   <WatchMenu watch={watch} id={job.id} />
@@ -525,6 +537,13 @@ export const InProgressBoardPage: React.FC = () => {
           </div>
         )}
       </main>
+      {planIds && (
+        <ApplicationPlanDialog
+          hold={planHold ? holdText(planHold) : undefined}
+          ids={planIds}
+          close={() => setPlanIds(null)}
+        />
+      )}
       {attemptId && cases.has(attemptId) && !detail && (
         <CompanyAttempts
           items={cases.get(attemptId)!}

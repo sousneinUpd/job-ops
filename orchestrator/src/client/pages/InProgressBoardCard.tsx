@@ -29,6 +29,7 @@ export type InProgressBoardCardProps = {
   pending?: boolean;
   controls?: React.ReactNode;
   count?: number;
+  onPlan?: () => void;
   onAttempts?: () => void;
   onDetails?: () => void;
 };
@@ -46,6 +47,7 @@ export const InProgressBoardCard: React.FC<InProgressBoardCardProps> = ({
   pay,
   controls,
   count = 1,
+  onPlan,
   onAttempts,
   onDetails,
 }) => {
@@ -123,9 +125,20 @@ export const InProgressBoardCard: React.FC<InProgressBoardCardProps> = ({
         {controls}
       </div>
       <div
-        className="flex items-center gap-1 mt-1.5 border-t border-border/70 pt-1.5"
+        className="flex flex-wrap items-center gap-1 mt-1.5 border-t border-border/70 pt-1.5"
         data-board-card-menu=""
       >
+        {onPlan && (
+          <Button
+            type="button"
+            data-board-card-menu=""
+            size="sm"
+            className="h-7 flex-auto px-2 text-xs"
+            onClick={onPlan}
+          >
+            Откликнуться
+          </Button>
+        )}
         {onDetails && (
           <Button
             type="button"

@@ -475,8 +475,28 @@ describe("InProgressBoardPage", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText("250 000 ₽")).toBeInTheDocument();
+    expect(screen.queryByText("Откликнуться")).toBeNull();
     expect(screen.getByText("Детали")).toBeInTheDocument();
     expect(screen.getByText("Контакты")).toBeInTheDocument();
+  });
+  it("offers a plan for a new job under an already applied company", async () => {
+    vi.mocked(api.getJobs).mockResolvedValue({
+      total: 2,
+      jobs: [
+        makeJob({ id: "old", appliedAt: "2026-03-01" }),
+        makeJob({ id: "fresh", jobUrl: "https://example.com/jobs/2" }),
+      ],
+    } as Awaited<ReturnType<typeof api.getJobs>>);
+    vi.mocked(api.getBoardStages).mockResolvedValue({
+      old: { stage: "applied", pending: false, latestEventAt: null },
+      fresh: { stage: "created", pending: false, latestEventAt: null },
+    });
+    render(
+      <MemoryRouter>
+        <InProgressBoardPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findAllByText("Откликнуться")).toHaveLength(1);
   });
   it("shows seven equal lanes and opens quick add", async () => {
     render(

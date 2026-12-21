@@ -590,7 +590,7 @@ function stamp(c: Card, r?: Row) {
     return new Date(c.latestEventAt * 1000).toLocaleDateString("ru-RU");
   return r?.contact?.split("-").reverse().join(".") || "—";
 }
-function holdText(h: NonNullable<Row["hold"]>) {
+export function holdText(h: NonNullable<Row["hold"]>) {
   return (
     (h.until
       ? "Фриз до " + h.until.split("-").reverse().join(".")
@@ -754,6 +754,7 @@ export function WatchTable({
   cards,
   open,
   cases,
+  planFor,
   show,
 }: {
   watch: Watch;
@@ -761,6 +762,7 @@ export function WatchTable({
   open: (id: string) => void;
   sortMode: "company" | "updated" | "title";
   cases: Map<string, Card[]>;
+  planFor?: (id: string) => (() => void) | undefined;
   show: (id: string) => void;
 }) {
   const visible = cards
@@ -831,6 +833,15 @@ export function WatchTable({
               </p>
               <div className="border-t pt-1.5 mt-2 flex items-center flex-wrap gap-1">
                 <WatchMenu watch={w} id={id} />
+                {planFor?.(id) && (
+                  <Button
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={planFor(id)}
+                  >
+                    Откликнуться
+                  </Button>
+                )}
                 <div className="ml-auto flex gap-1 items-center">
                   {r &&
                     r.bucket !== "withdrawn" &&
