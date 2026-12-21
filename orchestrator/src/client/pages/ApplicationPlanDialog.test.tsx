@@ -109,3 +109,35 @@ it("requires explicit approval after preview and keeps the selected manual chann
     confirm.mockRestore();
   }
 });
+
+it("uses the saved base even when the vacancy is unverified and the model is offline", async () => {
+  const row = {
+    id: "1",
+    title: "Mobile",
+    company: "Example",
+    market: "ru",
+    description: "Ищем опыт Compose",
+    warning: "Нет свежего подтверждения",
+    channels: { telegram: "@example" },
+    draft: "",
+  };
+  vi.mocked(fetchApi).mockImplementation(async (path) => {
+    if (path.endsWith("/background"))
+      return {
+        ru: "Привет!\nРаботал с Java.\nПисал тесты.\nРазработал UI на Compose.",
+      };
+    if (path.endsWith("/options")) return [row];
+    if (path.endsWith("/cvs")) return [];
+    throw Error("offline");
+  });
+  renderWithQueryClient(<ApplicationPlanDialog ids={["1"]} close={() => {}} />);
+  await screen.findByText("Общее сопроводительное · RU");
+  fireEvent.click(await screen.findByText("Создать сопроводительное"));
+  const field = screen.getByLabelText("Текст: Mobile") as HTMLTextAreaElement;
+  await waitFor(() =>
+    expect(field.value).toContain("Разработал UI на Compose."),
+  );
+  expect(field.value).toContain("Mobile · Example");
+  expect(field.value).toContain("Привет!");
+  expect(field.value).not.toContain("Java");
+});

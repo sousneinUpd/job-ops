@@ -17,7 +17,9 @@ import {
 import { fetchApi, fetchBlobApi } from "../api/core";
 import type { CvVersion } from "./CvLibraryPanel";
 import { CvLibraryPanel } from "./CvLibraryPanel";
+import { composeLetter } from "./compose-letter";
 import { DeliveryActions } from "./DeliveryActions";
+import { LetterProfile, useLetterProfile } from "./LetterProfile";
 
 const channels: PlanChannel[] = ["telegram", "email", "hh", "site"];
 const labels: Record<PlanChannel, string> = {
@@ -155,28 +157,54 @@ export function ApplicationPlanDialog({
     },
   });
   const [library, setLibrary] = useState(false);
-  const [facts, setFacts] = useState("");
+  const profile = useLetterProfile();
+  const facts = profile.data?.[language] ?? "";
+  const [showProfile, setShowProfile] = useState(false);
   const letter = useMutation({
     mutationFn: async ({ row }: { row: PlanRow; at: number }) => {
-      const model = (
-        await fetchApi<{ choices: { letter: string } }>("/local-agents/models")
-      ).choices.letter;
-      return fetchApi<{ text: string }>("/local-agents/models/preview", {
-        method: "POST",
-        body: JSON.stringify({
-          task: "letter",
-          language,
-          model,
-          facts: facts.trim(),
-          text: [row.title, row.company, row.description]
-            .filter(Boolean)
-            .join("\n")
-            .slice(0, 5000),
-        }),
-      });
+      if (!facts.trim()) {
+        setShowProfile(true);
+        throw new Error("Сохраните основу письма в разделе резюме.");
+      }
+      try {
+        const model = (
+          await fetchApi<{ choices: { letter: string } }>(
+            "/local-agents/models",
+          )
+        ).choices.letter;
+        const ranked = await fetchApi<{ text: string }>(
+          "/local-agents/models/preview",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              task: "letter",
+              language,
+              model,
+              facts: facts.trim(),
+              text: [row.title, row.company, row.description]
+                .filter(Boolean)
+                .join("\n")
+                .slice(0, 5000),
+            }),
+          },
+        );
+        return {
+          text: composeLetter(row, language, facts, ranked.text),
+          fallback: false,
+        };
+      } catch {
+        return { text: composeLetter(row, language, facts), fallback: true };
+      }
     },
     onSuccess: (value, { row, at }) => {
-      if (at === revision.current) update(row, { draft: value.text });
+      if (
+        at === revision.current &&
+        client.getQueryData<Record<string, string>>([
+          "local-agents",
+          "letter-background",
+        ])?.[language] === facts
+      )
+        update(row, { draft: value.text });
     },
   });
   const pdf = useMutation({
@@ -338,27 +366,41 @@ export function ApplicationPlanDialog({
                 </Button>
               )}
             {importCv.isError && <p role="alert">{importCv.error.message}</p>}{" "}
-            {library && <CvLibraryPanel />}
+            {library && <CvLibraryPanel initialLanguage={language} />}
             {!matching.length && !cvs.isPending && (
               <p className="text-sm text-muted-foreground">
                 Нет PDF для выбранного рынка и языка. Добавьте резюме выше.
               </p>
             )}
-            <label className="text-sm">
-              Сопроводительное письмо · для генерации укажите свои достижения
-              или введите готовый текст под вакансией
-              <textarea
-                className="mt-1 w-full rounded-md border bg-background p-2"
-                maxLength={1200}
-                value={facts}
-                onChange={(e) => {
-                  setFacts(e.target.value);
-                  invalidate();
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span>
+                {profile.isPending
+                  ? "Загрузка основы…"
+                  : facts.trim()
+                    ? "Общее сопроводительное · " + language.toUpperCase()
+                    : profile.isError
+                      ? "Не удалось загрузить основу"
+                      : "Добавьте общее сопроводительное · " +
+                        language.toUpperCase()}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setLibrary(false);
+                  setShowProfile((v) => !v);
                 }}
-                placeholder="Первая строка — представление. Далее по одному достижению на строку."
-              />
-            </label>
-            {letter.isError && <p role="alert">{letter.error.message}</p>}
+              >
+                {showProfile ? "Скрыть основу" : "Настроить основу"}
+              </Button>
+            </div>
+            {showProfile && !library && (
+              <LetterProfile key={language} initial={language} />
+            )}
+            {letter.isError && !facts.trim() && (
+              <p role="alert">{letter.error.message}</p>
+            )}
             <div className="flex gap-3 text-sm">
               <button type="button" onClick={() => selectAll(true)}>
                 Выбрать все
@@ -455,7 +497,7 @@ export function ApplicationPlanDialog({
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={letter.isPending || !facts.trim()}
+                          disabled={letter.isPending || profile.isPending}
                           onClick={() =>
                             letter.mutate({ row, at: revision.current })
                           }
@@ -468,6 +510,18 @@ export function ApplicationPlanDialog({
                               : "Создать сопроводительное"}
                         </Button>
                       }
+                      {letter.variables?.row.id === row.id &&
+                        letter.data?.fallback && (
+                          <p className="text-xs text-muted-foreground">
+                            Модель недоступна. Примеры подобраны по совпадениям
+                            с вакансией.
+                          </p>
+                        )}
+                      {!row.description?.trim() && (
+                        <p className="text-xs text-muted-foreground">
+                          Нет описания. Подбор только по названию.
+                        </p>
+                      )}
                       <textarea
                         maxLength={12000}
                         rows={4}
