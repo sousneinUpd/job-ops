@@ -74,9 +74,13 @@ export function ApplicationPlanDialog({
     queryKey: ["local-agents", "cvs"],
     queryFn: () => fetchApi<CvVersion[]>("/local-agents/cvs"),
   });
+  const rows = (options.data ?? []).filter((row) => !row.saved);
+  const saved = (options.data ?? []).flatMap((row) =>
+    row.saved ? [row.saved] : [],
+  );
   const [edits, setEdits] = useState<Record<string, Partial<Selection>>>({});
   const [preferred, setMarket] = useState<PlanInput["market"]>();
-  const market = preferred ?? options.data?.[0]?.market ?? "ru";
+  const market = preferred ?? rows[0]?.market ?? "ru";
   const [lang, setLanguage] = useState<PlanInput["language"]>();
   const language = lang ?? (market === "ru" ? "ru" : "en");
   const [mode, setMode] = useState<PlanInput["mode"]>("manual");
@@ -98,12 +102,12 @@ export function ApplicationPlanDialog({
     revision.current++;
   };
   const selections = new Map(
-    (options.data ?? []).map(
+    rows.map(
       (row) =>
         [
           row.id,
           {
-            selected: ids.length === 1 || !!Object.keys(row.channels).length,
+            selected: rows.length === 1 || !!Object.keys(row.channels).length,
             channels: channels.filter((c) => !!row.channels[c]),
             ...edits[row.id],
             draft:
@@ -160,12 +164,15 @@ export function ApplicationPlanDialog({
       setDelivered(data.rows);
       finishTab(data.rows);
     },
-    onError: () => finishTab([]),
+    onError: () => {
+      finishTab([]);
+      void options.refetch();
+    },
     onSettled: () => {
       client.invalidateQueries({ queryKey: ["jobs"] });
     },
   });
-  const rows = options.data ?? [];
+
   const selected = rows.filter((row) => selection(row).selected);
   const matching = (cvs.data ?? []).filter(
     (cv) => cv.market === market && cv.language === language,
@@ -272,6 +279,11 @@ export function ApplicationPlanDialog({
   const manualCount =
     selected.reduce((sum, r) => sum + selection(r).channels.length, 0) -
     emailCount;
+  const actionLabel = emailCount
+    ? "Отправить"
+    : manualCount === 1 && selected.length === 1
+      ? "Открыть " + labels[selection(selected[0]).channels[0]]
+      : "Открыть каналы";
   function send() {
     if (
       sending.current ||
@@ -317,7 +329,7 @@ export function ApplicationPlanDialog({
       <DialogContent className="max-h-[94dvh] gap-3 w-[calc(100%_-_1.5rem)] max-w-5xl overflow-y-auto rounded-xl p-4 sm:p-5 [overflow-wrap:anywhere]">
         <div className="flex items-center justify-between gap-2 pr-7">
           <DialogTitle>{attempted ? "Отправка отклика" : "Отклик"}</DialogTitle>
-          {!attempted && (
+          {!attempted && !!rows.length && (
             <button
               type="button"
               className="text-xs font-medium text-primary hover:underline"
@@ -340,7 +352,7 @@ export function ApplicationPlanDialog({
             Идёт подготовка каналов. Результат сохранится в деталях вакансии.
           </output>
         )}
-        {!attempted && (
+        {!attempted && (!saved.length || !!rows.length) && (
           <>
             {options.isLoading && <p>Загрузка вакансий…</p>}
             {(options.error || cvs.error) && (
@@ -736,7 +748,7 @@ export function ApplicationPlanDialog({
                   }
                   onClick={send}
                 >
-                  Отправить
+                  {actionLabel}
                 </Button>
               ) : (
                 <span className="text-sm">Без отправки</span>
@@ -744,10 +756,19 @@ export function ApplicationPlanDialog({
             </footer>
           </>
         )}
+        {!!saved.length && <DeliveryActions rows={saved} resumed />}
         {dispatch.isError && (
           <p role="alert">
-            {dispatch.error.message} Проверьте журнал в деталях вакансии и папку
-            «Отправленные» перед повтором.
+            {dispatch.variables?.input.items.every((item) =>
+              saved.some((s) => s.id === item.id),
+            )
+              ? "Показан сохранённый отклик."
+              : dispatch.error.message}{" "}
+            {dispatch.variables?.input.items.some(
+              (item) =>
+                item.channels.includes("email") &&
+                !saved.some((s) => s.id === item.id),
+            ) && "Проверьте исходящие Gmail перед повтором."}
           </p>
         )}
         {!!delivered.length && <DeliveryActions rows={delivered} />}

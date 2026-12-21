@@ -28,7 +28,13 @@ export function destination(
   return undefined;
 }
 
-export function DeliveryActions({ rows }: { rows: DeliveryRow[] }) {
+export function DeliveryActions({
+  rows,
+  resumed = false,
+}: {
+  rows: DeliveryRow[];
+  resumed?: boolean;
+}) {
   const [updates, setUpdates] = useState<Record<string, DeliveryRow>>({});
   const [error, setError] = useState("");
   const client = useQueryClient();
@@ -59,7 +65,9 @@ export function DeliveryActions({ rows }: { rows: DeliveryRow[] }) {
   });
   return (
     <section className="space-y-3" aria-live="polite">
-      <h3 className="font-semibold">Результаты доставки</h3>
+      <h3 className="font-semibold">
+        {resumed ? "Сохранённый отклик" : "Результаты доставки"}
+      </h3>
       {rows.map((original) => {
         const row = updates[original.id] ?? original;
         return (
@@ -71,6 +79,13 @@ export function DeliveryActions({ rows }: { rows: DeliveryRow[] }) {
               {row.cv.title} · v{row.cv.version}{" "}
               {row.createdAt && new Date(row.createdAt).toLocaleString("ru-RU")}
             </p>
+            {row.status.telegram === "manual" && (
+              <p className="rounded-lg bg-muted p-3 text-sm">
+                Telegram · Черновик. JobOps не отправляет сообщение сам.
+                Откройте чат, приложите PDF и отправьте сообщение в Telegram.
+                Если текст не подставился, скопируйте его ниже.
+              </p>
+            )}
             <p>{row.note}</p>
             {row.status.email && (
               <p>
@@ -86,7 +101,7 @@ export function DeliveryActions({ rows }: { rows: DeliveryRow[] }) {
                 }
               </p>
             )}
-            <p className="whitespace-pre-wrap">{row.draft}</p>
+            <p className="whitespace-pre-wrap text-sm">{row.draft}</p>
             <Button
               size="sm"
               variant="outline"
@@ -136,12 +151,14 @@ export function DeliveryActions({ rows }: { rows: DeliveryRow[] }) {
                     <>
                       {url && (
                         <a
-                          className="underline"
+                          className="inline-flex items-center rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
                           href={url}
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          Открыть
+                          {channel === "telegram"
+                            ? "Открыть Telegram"
+                            : "Открыть"}
                         </a>
                       )}
                       <Button

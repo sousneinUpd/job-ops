@@ -266,11 +266,16 @@ export function planRouter(
   router.post(
     "/options",
     asyncRoute(async (req, res) => {
-      owner();
+      const identity = owner();
       const parsed = optionsSchema.safeParse(req.body);
       if (!parsed.success)
         throw badRequest("Выберите от одной до 50 разных вакансий.");
-      ok(res, (await options(parsed.data.ids)).rows);
+      const { rows } = await options(parsed.data.ids);
+      const log = ledger(identity);
+      ok(
+        res,
+        rows.map((row) => ({ ...row, saved: log.read(row.id) ?? undefined })),
+      );
     }),
   );
   router.post(

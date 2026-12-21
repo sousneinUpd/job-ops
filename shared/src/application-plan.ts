@@ -12,6 +12,7 @@ export type PlanInput = {
   }[];
 };
 export type PlanRow = {
+  saved?: DeliveryRow;
   id: string;
   title: string;
   company: string;

@@ -151,6 +151,10 @@ it("records one stage transition only after manual confirmation", async () => {
       confirm: true,
     });
     expect(rows[0].status.hh).toBe("manual");
+    const [opened] = await t.request(t.path + "options", { ids: [t.id] });
+    expect(opened.saved).toEqual(rows[0]);
+    expect(opened.saved.status).toEqual({ hh: "manual" });
+    expect(opened.saved.cv.id).toBe(t.cv.id);
     expect((await t.request("interviews/" + t.id)).job.appliedAt).toBeFalsy();
     for (let i = 0; i < 2; i++)
       await t.request(t.path + "confirm", {

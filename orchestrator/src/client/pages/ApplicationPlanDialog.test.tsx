@@ -114,6 +114,7 @@ it("preserves saved drafts and refreshes preview after channel changes", async (
   const previews = api.mock.calls.filter(([p]) => p.endsWith("/preview"));
   const body = JSON.parse(String(previews[previews.length - 1][1]?.body));
   expect(body.items[0].channels).toEqual(["telegram"]);
+  expect(send.textContent).toBe("Открыть Telegram");
   expect(field.value).toBe("Saved draft");
 });
 
@@ -133,4 +134,35 @@ it("blocks a changed recipient instead of dispatching a different plan", async (
   await screen.findByText(/Данные изменились/);
   expect(screen.getByRole("button", { name: "Отправить" })).toBeDisabled();
   expect(api.mock.calls.some(([p]) => p.endsWith("/dispatch"))).toBe(false);
+});
+
+it("reopens a manual Telegram draft directly without dispatching or suggesting Gmail", async () => {
+  const api = vi.mocked(fetchApi);
+  api.mockReset();
+  const saved = {
+    ...row,
+    channels: { telegram: "@example" },
+    draft: "Привет & тест",
+    status: { telegram: "manual" },
+    cv,
+    note: "",
+  };
+  api.mockImplementation(async (path) => {
+    if (path.endsWith("/options")) return [{ ...row, saved }];
+    if (path.endsWith("/cvs")) return [cv];
+    if (path.endsWith("/background")) return {};
+    throw Error("unexpected request");
+  });
+  renderWithQueryClient(<ApplicationPlanDialog ids={["1"]} close={() => {}} />);
+  const chat = await screen.findByRole("link", { name: "Открыть Telegram" });
+  expect(chat.getAttribute("href")).toBe(
+    "https://t.me/example?text=" + encodeURIComponent(saved.draft),
+  );
+  expect(screen.getByText("Я отправил")).toBeTruthy();
+  expect(screen.getByText("Скачать PDF · v1")).toBeTruthy();
+  expect(screen.queryByText(/Gmail|Отправленные/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Отправить" })).toBeNull();
+  expect(
+    api.mock.calls.some(([path]) => /preview|dispatch|confirm/.test(path)),
+  ).toBe(false);
 });
