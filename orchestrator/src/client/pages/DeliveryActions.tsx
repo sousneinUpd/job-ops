@@ -6,7 +6,7 @@ import { fetchApi, fetchBlobApi } from "../api/core";
 
 type ManualChannel = Exclude<PlanChannel, "email">;
 const manualChannels: ManualChannel[] = ["telegram", "hh", "site"];
-function destination(
+export function destination(
   channel: ManualChannel,
   value: string,
   draft: string,
@@ -148,16 +148,9 @@ export function DeliveryActions({ rows }: { rows: DeliveryRow[] }) {
                         size="sm"
                         variant="outline"
                         disabled={confirm.isPending}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              "Вы уже отправили отклик по этому каналу?",
-                            )
-                          )
-                            confirm.mutate({ id: row.id, channel });
-                        }}
+                        onClick={() => confirm.mutate({ id: row.id, channel })}
                       >
-                        Подтвердить отправку
+                        Я отправил
                       </Button>
                     </>
                   )}
