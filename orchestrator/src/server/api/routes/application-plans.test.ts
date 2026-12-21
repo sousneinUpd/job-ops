@@ -37,6 +37,13 @@ it("checks multiple created vacancies against current scoped data without applyi
     const other = await create(112, "Another");
     const before = await request("interviews/" + ids[0]);
     const path = "local-agents/plans/";
+    const profile = path + "background";
+    expect(await request(profile)).toEqual({});
+    await request(profile, { language: "ru", facts: "Пример" });
+    await request(profile, { language: "en", facts: "Sample" });
+    await request(profile, { language: "ru", facts: "Обновлено" });
+    await request(profile, { language: "ru", facts: " ", user: "other" }, 400);
+    expect(await request(profile)).toEqual({ ru: "Обновлено", en: "Sample" });
     const rows = await request(path + "options", { ids });
     expect(rows.map((r: { id: string }) => r.id)).toEqual(ids);
     await request(path + "options", { ids: [...ids, other] }, 400);

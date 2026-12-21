@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { fetchApi, fetchBlobApi } from "../api/core";
+import { LetterProfile } from "./LetterProfile";
 
 export type CvVersion = {
   id: string;
@@ -41,7 +42,11 @@ function readPdf(file: File): Promise<string> {
   });
 }
 
-export function CvLibraryPanel() {
+export function CvLibraryPanel({
+  initialLanguage,
+}: {
+  initialLanguage?: "ru" | "en";
+} = {}) {
   const client = useQueryClient();
   const list = useQuery({
     queryKey: key,
@@ -114,6 +119,7 @@ export function CvLibraryPanel() {
   );
   return (
     <div className="space-y-4 overflow-y-auto">
+      <LetterProfile initial={initialLanguage} />
       <section className="space-y-2 rounded-xl border p-4">
         <h3 className="font-semibold">Библиотека резюме</h3>
         {list.isPending && <p>Загрузка…</p>}

@@ -26,6 +26,10 @@ import { Router } from "express";
 import { z } from "zod";
 import { interviewInfo } from "./interviews";
 
+const schemaSql = `CREATE TABLE IF NOT EXISTS local_letter_profiles (
+ tenant TEXT NOT NULL,user TEXT NOT NULL,profile TEXT NOT NULL,
+ language TEXT NOT NULL,facts TEXT NOT NULL,
+ PRIMARY KEY(tenant,user,profile,language))`;
 function availability(id: string, event: string, url: string) {
   const sql = db.$client;
   if (
@@ -162,6 +166,41 @@ export function planRouter(
     res.setHeader("Cache-Control", "private, no-store");
     next();
   });
+  router.get(
+    "/background",
+    asyncRoute(async (_req, res) => {
+      const identity = owner();
+      db.$client.exec(schemaSql);
+      const rows = db.$client
+        .prepare(
+          "SELECT language,facts FROM local_letter_profiles WHERE tenant=@tenant AND user=@user AND profile=@profile",
+        )
+        .all(identity) as { language: string; facts: string }[];
+      ok(res, Object.fromEntries(rows.map((r) => [r.language, r.facts])));
+    }),
+  );
+  router.post(
+    "/background",
+    asyncRoute(async (req, res) => {
+      const identity = owner();
+      const parsed = z
+        .object({
+          language: z.enum(["ru", "en"]),
+          facts: z.string().trim().min(1).max(1200),
+        })
+        .strict()
+        .safeParse(req.body);
+      if (!parsed.success)
+        throw badRequest("Укажите краткое представление и достижения.");
+      db.$client.exec(schemaSql);
+      db.$client
+        .prepare(
+          "INSERT INTO local_letter_profiles (tenant,user,profile,language,facts) VALUES (@tenant,@user,@profile,@language,@facts) ON CONFLICT(tenant,user,profile,language) DO UPDATE SET facts=excluded.facts",
+        )
+        .run({ ...identity, ...parsed.data });
+      ok(res, parsed.data);
+    }),
+  );
   router.post(
     "/import-resume",
     asyncRoute(async (req, res) => {
