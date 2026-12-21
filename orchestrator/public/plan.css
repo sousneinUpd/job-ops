@@ -78,7 +78,14 @@ i {
   background: #50545d;
   border-radius: 3px;
 }
-i:nth-child(-n + 7) {
+i:nth-child(9),
+.legend span:nth-child(2) {
+  color: var(--orange);
+}
+i:nth-child(9) {
+  background: var(--orange);
+}
+i:nth-child(-n + 8) {
   background: var(--green);
 }
 
