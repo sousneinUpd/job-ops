@@ -43,7 +43,7 @@ it("selects only candidate facts for the application", () => {
     facts: "Я разработчик.\nСоздал дизайн-систему.\nПисал тесты.",
   });
   expect(letter).toBe(
-    "Здравствуйте!\nЯ разработчик.\n• Писал тесты.\n• Создал дизайн-систему.",
+    "Здравствуйте!\n\nЯ разработчик.\n\n• Писал тесты.\n• Создал дизайн-систему.",
   );
 });
 it("separates preferred skills after a required comma-separated list", () => {

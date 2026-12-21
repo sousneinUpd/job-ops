@@ -28,6 +28,36 @@ describe("CV library", () => {
 
   afterEach(() => db.close());
 
+  it("resolves private filenames by the language of each actual PDF", () => {
+    const ru = library.add(owner, input);
+    const en = library.add(owner, {
+      ...input,
+      language: "en",
+      market: "international",
+    });
+    const save = db.prepare(
+      "INSERT INTO local_cv_names VALUES(@tenant,@user,@profile,@language,@stem)",
+    );
+    save.run({
+      ...owner,
+      language: "ru",
+      stem: "Пример Имя. Android Developer",
+    });
+    save.run({
+      ...owner,
+      language: "en",
+      stem: "Example Name. Android Developer",
+    });
+    expect(library.attachmentName(owner, ru.id)).toBe(
+      "Пример Имя. Android Developer.pdf",
+    );
+    expect(library.attachmentName(owner, en.id)).toBe(
+      "Example Name. Android Developer.pdf",
+    );
+    expect(() =>
+      library.attachmentName({ ...owner, user: "other" }, ru.id),
+    ).toThrow();
+  });
   it("isolates lists and files across each owner dimension", () => {
     const version = library.add(owner, input);
     expect(library.file(owner, version.id)).toEqual(pdf);

@@ -85,8 +85,10 @@ export function displayResult(text: string, input: PreviewRequest): string {
     return [
       input.language === "ru" ? "Здравствуйте!" : "Hello!",
       intro,
-      ...picked.map((i) => "• " + facts[i]),
-    ].join("\n");
+      picked.map((i) => "• " + facts[i]).join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
   if (input.task === "format") return formatOriginal(text, input);
   if (input.task === "contacts") return verifiedContacts(text, input);

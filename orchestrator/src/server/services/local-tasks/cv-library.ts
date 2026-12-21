@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { badRequest, conflict, notFound } from "@infra/errors";
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import { validPdfName } from "./cv-filename";
 
 type Owner = { tenant: string; user: string; profile: string };
 const target = {
@@ -47,6 +48,9 @@ function decode(value: string) {
 
 export function createCvLibrary(db: Database.Database) {
   db.exec(`
+CREATE TABLE IF NOT EXISTS local_cv_names(
+ tenant TEXT NOT NULL,user TEXT NOT NULL,profile TEXT NOT NULL,language TEXT NOT NULL,
+ stem TEXT NOT NULL, PRIMARY KEY(tenant,user,profile,language));
  CREATE TABLE IF NOT EXISTS local_cv_versions(
  tenant TEXT NOT NULL,user TEXT NOT NULL,profile TEXT NOT NULL,
  id TEXT PRIMARY KEY,family TEXT NOT NULL,version INTEGER NOT NULL,
@@ -165,6 +169,20 @@ export function createCvLibrary(db: Database.Database) {
       return choose(owner, input, attempt);
     },
   );
+  function configuredName(owner: Owner, language: string) {
+    const stem = db
+      .prepare(
+        "SELECT stem FROM local_cv_names WHERE " +
+          scope +
+          " AND language=@language",
+      )
+      .pluck()
+      .get({ ...owner, language });
+    if (typeof stem !== "string") return undefined;
+    const name = stem + ".pdf";
+    if (!validPdfName(name)) throw badRequest("Проверьте имя файла резюме.");
+    return name;
+  }
   return {
     add(owner: Owner, input: unknown) {
       const parsed = upload.safeParse(input);
@@ -180,6 +198,22 @@ export function createCvLibrary(db: Database.Database) {
         )
         .all(owner) as CvVersion[];
     },
+    attachmentName(owner: Owner, id: string) {
+      const cv = db
+        .prepare(
+          "SELECT language,version FROM local_cv_versions WHERE " +
+            scope +
+            " AND id=@id",
+        )
+        .get({ ...owner, id }) as
+        | { language: string; version: number }
+        | undefined;
+      if (!cv) throw notFound("Резюме не найдено");
+      return (
+        configuredName(owner, cv.language) ?? "Resume-v" + cv.version + ".pdf"
+      );
+    },
+    configuredName,
     file(owner: Owner, id: string) {
       return (
         (

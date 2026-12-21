@@ -102,7 +102,7 @@ export function DeliveryActions({
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "resume.pdf";
+      link.download = file instanceof File ? file.name : "resume.pdf";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     },

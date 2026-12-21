@@ -99,12 +99,15 @@ export function composeLetter(
       : "My background matches your focus on"
     : null;
   return [
-    ru ? "Здравствуйте!" : "Hello!",
-    interest(row.title, ru),
+    [ru ? "Здравствуйте!" : "Hello!", interest(row.title, ru)].join("\n"),
     intro,
-    fit ? fit + (ru ? " — " : " ") + topics.join(", ") + "." : null,
-    ...selected.map((c) => "• " + c.fact),
+    [
+      fit ? fit + (ru ? " — " : " ") + topics.join(", ") + "." : null,
+      ...selected.map((c) => "• " + c.fact),
+    ]
+      .filter(Boolean)
+      .join("\n"),
   ]
     .filter(Boolean)
-    .join("\n");
+    .join("\n\n");
 }

@@ -229,7 +229,7 @@ it("copies only the reviewed Telegram PDF and does not mark the application sent
     );
     expect(clipboard).not.toHaveBeenCalled();
     expect((await copy(t.cv.id)).status).toBe(200);
-    expect(clipboard).toHaveBeenCalledWith(t.pdf);
+    expect(clipboard).toHaveBeenCalledWith(t.pdf, "Resume-v1.pdf");
     expect((await t.request(t.path + "history/" + t.id)).status.telegram).toBe(
       "manual",
     );

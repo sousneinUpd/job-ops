@@ -2,6 +2,7 @@ import { notFound } from "@infra/errors";
 import { asyncRoute, ok } from "@infra/http";
 import { db } from "@server/db";
 import { extractPdfText } from "@server/services/document-text-extraction";
+import { pdfDisposition } from "@server/services/local-tasks/cv-filename";
 import { createCvLibrary } from "@server/services/local-tasks/cv-library";
 import { employerKey } from "@shared/availability";
 import { Router } from "express";
@@ -62,7 +63,10 @@ export function cvRouter(
     const { identity, service } = access();
     const file = service.file(identity, req.params.id);
     if (!file) throw notFound("Резюме не найдено");
-    res.setHeader("Content-Disposition", 'inline; filename="resume.pdf"');
+    res.setHeader(
+      "Content-Disposition",
+      pdfDisposition(service.attachmentName(identity, req.params.id), "inline"),
+    );
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.type("application/pdf").send(file);
   });

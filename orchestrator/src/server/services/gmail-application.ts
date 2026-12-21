@@ -2,11 +2,15 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { badRequest, serviceUnavailable, upstreamError } from "@infra/errors";
+import { db } from "@server/db";
 import { getPostApplicationIntegration } from "@server/repositories/post-application-integrations";
 import { chooseLocalApplicationResume } from "@server/services/ghostwriter-context";
 import { resolveGmailAccessToken } from "@server/services/post-application/ingestion/gmail-api";
+import { getPrivateDataScope } from "@server/tenancy/private-scope";
 import type { Job } from "@shared/types";
 import nodemailer from "nodemailer";
+import { pdfDisposition, validPdfName } from "./local-tasks/cv-filename";
+import { createCvLibrary } from "./local-tasks/cv-library";
 
 const sendScope = "https://www.googleapis.com/auth/gmail.send";
 
@@ -28,7 +32,7 @@ export function encodeApplicationEmail(input: {
 }): string {
   if (
     !/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(input.to) ||
-    !/^[a-z0-9._-]+\.pdf$/i.test(input.attachmentName)
+    !validPdfName(input.attachmentName)
   ) {
     throw badRequest("Invalid application recipient or attachment name.");
   }
@@ -57,7 +61,8 @@ export function encodeApplicationEmail(input: {
     base64Lines(Buffer.from(input.body)),
     "--" + boundary,
     "Content-Type: application/pdf",
-    'Content-Disposition: attachment; filename="' + input.attachmentName + '"',
+    "Content-Disposition: " +
+      pdfDisposition(input.attachmentName, "attachment"),
     "Content-Transfer-Encoding: base64",
     "",
     base64Lines(input.pdf),
@@ -111,7 +116,14 @@ export async function prepareGmailApplication(
   }
   const resume = chooseLocalApplicationResume(job);
   if (!resume) throw badRequest("Не настроено резюме для этой вакансии.");
-  const attachmentName = basename(resume.path);
+  const { tenantId, userId } = getPrivateDataScope();
+  const configured = userId
+    ? createCvLibrary(db.$client).configuredName(
+        { tenant: tenantId, user: userId, profile: "default" },
+        resume.language === "Russian" ? "ru" : "en",
+      )
+    : undefined;
+  const attachmentName = configured ?? basename(resume.path);
   const pdf = await readFile(resume.path).catch(() => {
     throw badRequest("Не удалось прочитать выбранный PDF.");
   });

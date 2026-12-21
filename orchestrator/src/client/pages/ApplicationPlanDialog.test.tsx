@@ -80,6 +80,9 @@ it("composes on open, previews edits automatically and dispatches once", async (
     await waitFor(() =>
       expect(field.value).toContain("Разработал UI на Compose."),
     );
+    expect(field.value).toContain(
+      "Android Developer.\n\nПривет!\n\nДля этой роли",
+    );
     expect(screen.queryByText("Проверить без отправки")).toBeNull();
     const send = screen.getByRole("button", { name: "Отправить" });
     fireEvent.change(field, { target: { value: "Edited" } });
@@ -163,13 +166,11 @@ it("reopens a manual Telegram draft directly without dispatching or suggesting G
   expect(screen.getByText("Скачать PDF · v1")).toBeTruthy();
   expect(screen.queryByText(/Gmail|Отправленные/)).toBeNull();
   const replace = vi.fn();
-  const open = vi
-    .spyOn(window, "open")
-    .mockReturnValue({
-      document: { body: {} },
-      location: { replace },
-      closed: false,
-    } as unknown as Window);
+  const open = vi.spyOn(window, "open").mockReturnValue({
+    document: { body: {} },
+    location: { replace },
+    closed: false,
+  } as unknown as Window);
   try {
     fireEvent.click(screen.getByText("Скопировать PDF и открыть Telegram"));
     await waitFor(() =>

@@ -73,7 +73,7 @@ export async function dispatch(
         ? await prepareGmailApplication(
             job,
             { to: channels.email, subject: title.slice(0, 200), body: draft },
-            { pdf, attachmentName: "Resume-v" + cv.version + ".pdf" },
+            { pdf, attachmentName: library.attachmentName(identity, cv.id) },
           ).catch((e: unknown) => {
             if (Object.keys(channels).length === 1) throw e;
             row.status.email = "failed";

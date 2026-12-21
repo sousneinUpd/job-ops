@@ -406,7 +406,19 @@ export async function fetchBlobApi(
       throw toApiError(response, parsed);
     }
 
-    return response.blob();
+    const blob = await response.blob();
+    if (
+      endpoint.startsWith("/local-agents/cvs/") &&
+      endpoint.endsWith("/file")
+    ) {
+      const header = response.headers.get("content-disposition") ?? "";
+      const utf = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
+      const name = utf
+        ? decodeURIComponent(utf)
+        : /filename="([^"]+)"/i.exec(header)?.[1];
+      if (name) return new File([blob], name, { type: blob.type });
+    }
+    return blob;
   }
 }
 

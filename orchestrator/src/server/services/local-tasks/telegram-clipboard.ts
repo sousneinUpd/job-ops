@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { conflict, forbidden } from "@infra/errors";
+import { validPdfName } from "./cv-filename";
 
 const run = promisify(execFile);
 const script = `$ErrorActionPreference='Stop'
@@ -28,14 +29,15 @@ export function localClipboardAllowed(
   );
 }
 let copying = false;
-export async function copyResumeFile(pdf: Buffer) {
+export async function copyResumeFile(pdf: Buffer, name: string) {
+  if (!validPdfName(name)) throw forbidden();
   if (process.platform !== "win32" || !process.env.SystemRoot)
     throw forbidden();
   if (copying) throw conflict("Буфер обмена занят. Повторите копирование.");
   copying = true;
   try {
     const folder = await mkdtemp(join(tmpdir(), "jobops-telegram-"));
-    const file = join(folder, "Resume.pdf");
+    const file = join(folder, name);
     const clean = async () => {
       await unlink(file).catch(() => {});
       await rmdir(folder).catch(() => {});

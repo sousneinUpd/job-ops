@@ -331,9 +331,10 @@ export function planRouter(
       const saved = ledger(identity).read(id);
       if (!saved || saved.status.telegram !== "manual" || saved.cv.id !== cvId)
         throw conflict("Черновик Telegram изменился. Откройте отклик заново.");
-      const file = createCvLibrary(db.$client).file(identity, cvId);
+      const library = createCvLibrary(db.$client);
+      const file = library.file(identity, cvId);
       if (!file) throw notFound("Резюме не найдено");
-      await copyResumeFile(file);
+      await copyResumeFile(file, library.attachmentName(identity, cvId));
       ok(res, { copied: true });
     }),
   );
