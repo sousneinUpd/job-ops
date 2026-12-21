@@ -101,6 +101,10 @@ async function options(ids: string[]) {
     rows.push({
       id,
       description: job.jobDescription?.slice(0, 4600),
+      summary: details.summary?.slice(0, 600),
+      project: details.project?.slice(0, 900),
+      requiredStack: details.requiredStack?.slice(0, 900),
+      optionalStack: details.optionalStack?.slice(0, 500),
       title: job.title,
       company: job.employer,
       channels,

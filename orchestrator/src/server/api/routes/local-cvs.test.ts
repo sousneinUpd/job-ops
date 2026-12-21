@@ -41,6 +41,12 @@ it("uploads a private PDF, previews a match and streams only the requested file"
         ).json()
       ).data,
     ).toBeNull();
+    const experience = await fetch(url + "/" + data.id + "/experience");
+    expect(experience.headers.get("cache-control")).toContain("no-store");
+    expect((await experience.json()).data).toEqual({
+      experience: expect.any(String),
+    });
+    expect((await fetch(url + "/missing/experience")).status).toBe(404);
     const file = await fetch(`${url}/${data.id}/file`);
     expect(file.headers.get("cache-control")).toContain("no-store");
     expect(file.headers.get("content-type")).toContain("application/pdf");

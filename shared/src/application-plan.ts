@@ -20,6 +20,10 @@ export type PlanRow = {
   market: PlanInput["market"];
   warning: string;
   description?: string;
+  summary?: string;
+  project?: string;
+  requiredStack?: string;
+  optionalStack?: string;
 };
 export type PlanResult = {
   review: string;
