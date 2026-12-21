@@ -64,7 +64,10 @@ function runtime() {
 
 export const localAgentsRouter = Router();
 localAgentsRouter.use("/cvs", cvRouter(owner));
-localAgentsRouter.use("/plans", planRouter(owner));
+localAgentsRouter.use(
+  "/plans",
+  planRouter(owner, (identity) => runtime().state(identity).mode === "ready"),
+);
 localAgentsRouter.post(
   "/search",
   searchRoute(() => runtime().state(owner()).mode === "ready"),

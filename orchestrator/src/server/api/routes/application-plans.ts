@@ -1,8 +1,13 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { badRequest, conflict, notFound } from "@infra/errors";
 import { asyncRoute, ok } from "@infra/http";
 import { db } from "@server/db";
 import * as jobs from "@server/repositories/jobs";
 import { getStageEvents } from "@server/services/applicationTracking";
+import { chooseLocalApplicationResume } from "@server/services/ghostwriter-context";
+import { dispatch } from "@server/services/local-tasks/application-delivery";
 import {
   destinations,
   optionsSchema,
@@ -10,10 +15,15 @@ import {
   previewRow,
 } from "@server/services/local-tasks/application-plan";
 import { createCvLibrary } from "@server/services/local-tasks/cv-library";
+import {
+  type Identity,
+  ledger,
+} from "@server/services/local-tasks/delivery-ledger";
 import { jobKey } from "@shared/android-profile";
-import type { PlanRow } from "@shared/application-plan";
+import type { PlanInput, PlanRow } from "@shared/application-plan";
 import { employerKey } from "@shared/availability";
 import { Router } from "express";
+import { z } from "zod";
 import { interviewInfo } from "./interviews";
 
 function availability(id: string, event: string, url: string) {
@@ -99,14 +109,117 @@ async function options(ids: string[]) {
   return { rows, company };
 }
 
+async function evaluate(identity: Identity, input: PlanInput) {
+  const { rows, company } = await options(input.items.map((item) => item.id));
+  const library = createCvLibrary(db.$client);
+  const { market, language } = input;
+  const variants = library
+    .list(identity)
+    .filter((v) => v.market === market && v.language === language);
+  const result = rows.map((row, i) => {
+    const cvId = input.items[i].cvId ?? input.cvId;
+    const choice = cvId
+      ? variants.find((v) => v.id === cvId)
+      : library.preview(identity, { market, language, company });
+    if (cvId && !choice)
+      throw conflict(
+        "Версия резюме недоступна для выбранного рынка или языка.",
+      );
+    const cv = choice
+      ? { id: choice.id, title: choice.title, version: choice.version }
+      : null;
+    const preview = previewRow(row, input.items[i], cv, input.mode);
+    if (row.market !== market)
+      preview.issues.push("Проверьте рынок и язык для этой вакансии.");
+    return preview;
+  });
+
+  return result;
+}
+const fingerprint = (data: unknown) =>
+  createHash("sha256").update(JSON.stringify(data)).digest("hex");
+const confirmSchema = z
+  .object({
+    id: z.string().min(1),
+    channel: z.enum(["telegram", "hh", "site"]),
+    confirm: z.literal(true),
+  })
+  .strict();
+const dispatchSchema = z
+  .object({
+    input: z.unknown(),
+    review: z.string().uuid(),
+    confirm: z.literal(true),
+  })
+  .strict();
 export function planRouter(
-  owner: () => { tenant: string; user: string; profile: string },
+  owner: () => Identity,
+  ready: (identity: Identity) => boolean,
 ) {
   const router = Router();
+  const reviews = new Map<string, { expires: number; hash: string }>();
   router.use((_req, res, next) => {
     res.setHeader("Cache-Control", "private, no-store");
     next();
   });
+  router.post(
+    "/import-resume",
+    asyncRoute(async (req, res) => {
+      const identity = owner();
+      const parsed = z
+        .object({ id: z.string().min(1), language: z.enum(["ru", "en"]) })
+        .strict()
+        .safeParse(req.body);
+      if (!parsed.success) throw badRequest("Укажите вакансию и язык.");
+      const { id, language } = parsed.data;
+      const job = await jobs.getJobById(id);
+      // Reuse the local profile restriction. Never accept a path from the browser.
+      if (!job || !chooseLocalApplicationResume(job))
+        throw notFound(
+          "Нет настроенного файла для этого профиля. Загрузите PDF вручную.",
+        );
+      const ru = language === "ru";
+      const configured = ru
+        ? process.env.JOBOPS_LOCAL_RU_CV
+        : process.env.JOBOPS_LOCAL_EN_CV;
+      if (!configured || !configured.toLowerCase().endsWith(".pdf"))
+        throw notFound("Не настроен PDF.");
+      const library = createCvLibrary(db.$client);
+      const market = ru ? "ru" : "international";
+      const exists = () =>
+        library
+          .list(identity)
+          .some((item) => item.market === market && item.language === language);
+      if (exists())
+        throw conflict(
+          "Для этого языка уже есть резюме. Выберите его в библиотеке.",
+        );
+      let path = configured;
+      if (
+        process.platform === "win32" &&
+        process.env.USERPROFILE &&
+        !(await stat(path).catch(() => null))
+      )
+        path = join(process.env.USERPROFILE, "Desktop", basename(configured));
+      const file = await stat(path).catch(() => null);
+      if (!file?.isFile() || file.size > 5242880)
+        throw notFound(
+          "Файл не найден или больше 5 МБ. Загрузите PDF вручную.",
+        );
+      const pdf = await readFile(path).catch(() => null);
+      if (!pdf || exists())
+        throw conflict("Проверьте доступность файла и обновите библиотеку.");
+      ok(
+        res,
+        library.add(identity, {
+          title: basename(path).slice(0, 80),
+          market,
+          language,
+          pdf: pdf.toString("base64"),
+        }),
+      );
+    }),
+  );
   router.post(
     "/options",
     asyncRoute(async (req, res) => {
@@ -122,31 +235,73 @@ export function planRouter(
     asyncRoute(async (req, res) => {
       const identity = owner();
       const input = parsePlan(req.body);
-      const { rows, company } = await options(
-        input.items.map((item) => item.id),
-      );
-      const library = createCvLibrary(db.$client);
-      const { market, language } = input;
-      const variants = library
-        .list(identity)
-        .filter((v) => v.market === market && v.language === language);
-      const result = rows.map((row, i) => {
-        const cvId = input.items[i].cvId ?? input.cvId;
-        const choice = cvId
-          ? variants.find((v) => v.id === cvId)
-          : library.preview(identity, { market, language, company });
-        if (cvId && !choice)
-          throw conflict(
-            "Версия резюме недоступна для выбранного рынка или языка.",
-          );
-        const cv = choice
-          ? { id: choice.id, title: choice.title, version: choice.version }
-          : null;
-        const preview = previewRow(row, input.items[i], cv, input.mode);
-        if (row.market !== market)
-          preview.issues.push("Проверьте рынок и язык для этой вакансии.");
-        return preview;
+
+      const rows = await evaluate(identity, input);
+      const review = randomUUID();
+      for (const [key, value] of reviews)
+        if (value.expires < Date.now() || reviews.size >= 300)
+          reviews.delete(key);
+      reviews.set(review, {
+        expires: Date.now() + 600000,
+        hash: fingerprint({ identity, input, rows }),
       });
+      ok(res, { rows, review });
+    }),
+  );
+  router.get(
+    "/history/:id",
+    asyncRoute(async (req, res) => {
+      const identity = owner();
+      const id = String(req.params.id);
+      if (!(await jobs.getJobById(id))) throw notFound();
+      ok(res, ledger(identity).read(id));
+    }),
+  );
+  router.post(
+    "/confirm",
+    asyncRoute(async (req, res) => {
+      const identity = owner();
+      const parsed = confirmSchema.safeParse(req.body);
+      if (!parsed.success) throw badRequest("Подтвердите ручную отправку.");
+      const { id, channel } = parsed.data;
+      if (!(await jobs.getJobById(id))) throw notFound();
+      ok(res, ledger(identity).confirm(id, channel));
+    }),
+  );
+  router.post(
+    "/dispatch",
+    asyncRoute(async (req, res) => {
+      const identity = owner();
+      const parsed = dispatchSchema.safeParse(req.body);
+      if (!parsed.success) throw badRequest("Подтвердите проверенный план.");
+      const input = parsePlan(parsed.data.input);
+      if (input.mode !== "manual")
+        throw badRequest("Авторежим доступен только для проверки.");
+      const check = reviews.get(parsed.data.review);
+      if (!check || check.expires < Date.now())
+        throw conflict("Проверка устарела. Сформируйте план заново.");
+      if (!ready(identity)) throw conflict("Агенты приостановлены.");
+      const rows = await evaluate(identity, input);
+      if (
+        check.hash !== fingerprint({ identity, input, rows }) ||
+        !reviews.delete(parsed.data.review)
+      )
+        throw conflict("План изменился. Повторите проверку.");
+      const result = await dispatch(
+        identity,
+        rows,
+        async (row) => {
+          const item = input.items.find((i) => i.id === row.id);
+          if (!item) throw conflict("План изменился.");
+          const [latest] = await evaluate(identity, {
+            ...input,
+            items: [item],
+          });
+          if (fingerprint(latest) !== fingerprint(row))
+            throw conflict("План изменился. Повторите проверку.");
+        },
+        () => ready(identity),
+      );
       ok(res, { rows: result });
     }),
   );
