@@ -52,7 +52,6 @@ export function composeLetter(
   const topics = [...new Set(selected.flatMap((c) => c.matches))]
     .slice(0, 3)
     .map((s) => (ru ? (russian[s] ?? s) : s));
-  const subject = [row.title, row.company].filter(Boolean).join(" · ");
   const fit = topics.length
     ? ru
       ? "Для этой роли особенно пригодится мой опыт"
@@ -61,9 +60,6 @@ export function composeLetter(
   return [
     ru ? "Здравствуйте!" : "Hello!",
     intro,
-    ru
-      ? "Откликаюсь на вакансию «" + subject + "»."
-      : "I’m applying for the " + row.title + " role at " + row.company + ".",
     fit ? fit + (ru ? " — " : " ") + topics.join(", ") + "." : null,
     ...selected.map((c) => "• " + c.fact),
   ]

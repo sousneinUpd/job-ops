@@ -137,7 +137,7 @@ it("uses the saved base even when the vacancy is unverified and the model is off
   await waitFor(() =>
     expect(field.value).toContain("Разработал UI на Compose."),
   );
-  expect(field.value).toContain("Mobile · Example");
+  expect(field.value).not.toMatch(/Откликаюсь на вакансию|Mobile|Example/);
   expect(field.value).toContain("Привет!");
   expect(field.value).not.toContain("Java");
 });
