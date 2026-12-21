@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { badRequest, conflict, notFound } from "@infra/errors";
+import { badRequest, conflict, forbidden, notFound } from "@infra/errors";
 import { asyncRoute, ok } from "@infra/http";
 import { db } from "@server/db";
 import * as jobs from "@server/repositories/jobs";
@@ -19,6 +19,10 @@ import {
   type Identity,
   ledger,
 } from "@server/services/local-tasks/delivery-ledger";
+import {
+  copyResumeFile,
+  localClipboardAllowed,
+} from "@server/services/local-tasks/telegram-clipboard";
 import { jobKey } from "@shared/android-profile";
 import type { PlanInput, PlanRow } from "@shared/application-plan";
 import { employerKey } from "@shared/availability";
@@ -303,6 +307,34 @@ export function planRouter(
       const id = String(req.params.id);
       if (!(await jobs.getJobById(id))) throw notFound();
       ok(res, ledger(identity).read(id));
+    }),
+  );
+  router.post(
+    "/telegram-pdf",
+    asyncRoute(async (req, res) => {
+      const identity = owner();
+      if (
+        !localClipboardAllowed(
+          req.socket.remoteAddress,
+          req.headers.origin,
+          req.socket.localPort,
+        ) ||
+        req.get("X-JobOps-Action") !== "copy-pdf"
+      )
+        throw forbidden("Копирование доступно в локальном JobOps для Windows.");
+      const parsed = z
+        .object({ id: z.string().min(1).max(200), cvId: z.string().uuid() })
+        .strict()
+        .safeParse(req.body);
+      if (!parsed.success) throw badRequest("Проверьте выбранное резюме.");
+      const { id, cvId } = parsed.data;
+      const saved = ledger(identity).read(id);
+      if (!saved || saved.status.telegram !== "manual" || saved.cv.id !== cvId)
+        throw conflict("Черновик Telegram изменился. Откройте отклик заново.");
+      const file = createCvLibrary(db.$client).file(identity, cvId);
+      if (!file) throw notFound("Резюме не найдено");
+      await copyResumeFile(file);
+      ok(res, { copied: true });
     }),
   );
   router.post(

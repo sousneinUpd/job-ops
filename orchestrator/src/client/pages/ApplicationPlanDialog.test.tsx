@@ -149,6 +149,7 @@ it("reopens a manual Telegram draft directly without dispatching or suggesting G
   };
   api.mockImplementation(async (path) => {
     if (path.endsWith("/options")) return [{ ...row, saved }];
+    if (path.endsWith("/telegram-pdf")) return { copied: true };
     if (path.endsWith("/cvs")) return [cv];
     if (path.endsWith("/background")) return {};
     throw Error("unexpected request");
@@ -161,6 +162,28 @@ it("reopens a manual Telegram draft directly without dispatching or suggesting G
   expect(screen.getByText("Я отправил")).toBeTruthy();
   expect(screen.getByText("Скачать PDF · v1")).toBeTruthy();
   expect(screen.queryByText(/Gmail|Отправленные/)).toBeNull();
+  const replace = vi.fn();
+  const open = vi
+    .spyOn(window, "open")
+    .mockReturnValue({
+      document: { body: {} },
+      location: { replace },
+      closed: false,
+    } as unknown as Window);
+  try {
+    fireEvent.click(screen.getByText("Скопировать PDF и открыть Telegram"));
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(chat.getAttribute("href")),
+    );
+    const call = api.mock.calls.find(([p]) => p.endsWith("/telegram-pdf"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      id: row.id,
+      cvId: cv.id,
+    });
+  } finally {
+    open.mockRestore();
+  }
+
   expect(screen.queryByRole("button", { name: "Отправить" })).toBeNull();
   expect(
     api.mock.calls.some(([path]) => /preview|dispatch|confirm/.test(path)),

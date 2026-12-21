@@ -5,6 +5,11 @@ import { startServer, stopServer } from "./test-utils";
 vi.mock("@server/services/local-tasks/card-outline", () => ({
   localCardOutline: vi.fn().mockResolvedValue({ summary: "Android" }),
 }));
+const clipboard = vi.hoisted(() => vi.fn());
+vi.mock("@server/services/local-tasks/telegram-clipboard", () => ({
+  localClipboardAllowed: () => true,
+  copyResumeFile: clipboard,
+}));
 const gmail = vi.hoisted(() => ({
   prepare: vi.fn(),
   send: vi.fn(),
@@ -48,6 +53,7 @@ async function setup() {
     company: "Example",
     url: "https://hh.ru/vacancy/911",
     mail: "hr@example.org",
+    tg: "@example_hr",
   });
   const input = {
     ...target,
@@ -194,6 +200,40 @@ it("only one reviewed request crosses the transport boundary and the selected PD
     expect(history.cv.id).toBe(t.cv.id);
     expect(history.sentAt.email).toBeTruthy();
     expect((await t.request("interviews/" + t.id)).job.appliedAt).toBeTruthy();
+  } finally {
+    await stopServer(t.server);
+  }
+});
+
+it("copies only the reviewed Telegram PDF and does not mark the application sent", async () => {
+  const t = await setup();
+  try {
+    const input = {
+      ...t.input,
+      items: [{ ...t.input.items[0], channels: ["telegram"] }],
+    };
+    const { review } = await t.request(t.path + "preview", input);
+    await t.request(t.path + "dispatch", { input, review, confirm: true });
+    const copy = (cvId: string) =>
+      fetch(t.server.baseUrl + "/api/" + t.path + "telegram-pdf", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-JobOps-Action": "copy-pdf",
+        },
+        body: JSON.stringify({ id: t.id, cvId }),
+      });
+    await t.request(t.path + "telegram-pdf", { id: t.id, cvId: t.cv.id }, 403);
+    expect((await copy("00000000-0000-4000-8000-000000000001")).status).toBe(
+      409,
+    );
+    expect(clipboard).not.toHaveBeenCalled();
+    expect((await copy(t.cv.id)).status).toBe(200);
+    expect(clipboard).toHaveBeenCalledWith(t.pdf);
+    expect((await t.request(t.path + "history/" + t.id)).status.telegram).toBe(
+      "manual",
+    );
+    expect(gmail.send).not.toHaveBeenCalled();
   } finally {
     await stopServer(t.server);
   }

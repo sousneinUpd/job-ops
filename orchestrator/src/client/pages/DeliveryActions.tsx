@@ -28,13 +28,57 @@ export function destination(
   return undefined;
 }
 
+export async function prepareTelegram(
+  row: DeliveryRow,
+  url: string,
+  tab: Window | null,
+) {
+  try {
+    const result = await fetchApi<{ copied: boolean }>(
+      "/local-agents/plans/telegram-pdf",
+      {
+        method: "POST",
+        headers: { "X-JobOps-Action": "copy-pdf" },
+        body: JSON.stringify({ id: row.id, cvId: row.cv.id }),
+      },
+    );
+    if (!result.copied) throw Error();
+  } catch {
+    if (tab && !tab.closed) tab.close();
+    return "PDF не скопирован. Скачайте файл и прикрепите его в чате вручную.";
+  }
+  if (tab && !tab.closed) {
+    try {
+      tab.location.replace(url);
+      return "PDF скопирован. Вставьте его в Telegram Desktop через Ctrl+V.";
+    } catch {
+      /* The browser may have closed the reserved window. */
+    }
+  }
+  return "PDF скопирован. Откройте чат по ссылке ниже и нажмите Ctrl+V.";
+}
 export function DeliveryActions({
   rows,
   resumed = false,
+  initialNotice,
 }: {
   rows: DeliveryRow[];
   resumed?: boolean;
+  initialNotice?: { id: string; text: string };
 }) {
+  const [notice, setNotice] = useState(initialNotice);
+  const copy = useMutation({
+    mutationFn: async ({
+      row,
+      url,
+      tab,
+    }: {
+      row: DeliveryRow;
+      url: string;
+      tab: Window | null;
+    }) => ({ id: row.id, text: await prepareTelegram(row, url, tab) }),
+    onSuccess: setNotice,
+  });
   const [updates, setUpdates] = useState<Record<string, DeliveryRow>>({});
   const [error, setError] = useState("");
   const client = useQueryClient();
@@ -81,10 +125,14 @@ export function DeliveryActions({
             </p>
             {row.status.telegram === "manual" && (
               <p className="rounded-lg bg-muted p-3 text-sm">
-                Telegram · Черновик. JobOps не отправляет сообщение сам.
-                Откройте чат, приложите PDF и отправьте сообщение в Telegram.
-                Если текст не подставился, скопируйте его ниже.
+                Telegram Desktop · Нажмите «Скопировать PDF и открыть Telegram».
+                В чате нажмите <kbd>Ctrl+V</kbd> и проверьте вложение перед
+                отправкой. Файл доступен для вставки 15 минут. Копирование
+                текста заменит файл в буфере.
               </p>
+            )}
+            {row.status.telegram === "manual" && notice?.id === row.id && (
+              <output className="block text-sm">{notice.text}</output>
             )}
             <p>{row.note}</p>
             {row.status.email && (
@@ -108,6 +156,7 @@ export function DeliveryActions({
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(row.draft);
+                  setNotice(undefined);
                   setError("");
                 } catch {
                   setError("Не удалось скопировать письмо.");
@@ -149,9 +198,29 @@ export function DeliveryActions({
                   </span>
                   {status === "manual" && (
                     <>
+                      {channel === "telegram" && url && (
+                        <Button
+                          size="sm"
+                          disabled={copy.isPending}
+                          onClick={() => {
+                            const tab = window.open("about:blank", "_blank");
+                            if (tab) {
+                              tab.opener = null;
+                              tab.document.body.textContent =
+                                "Копируем PDF для вставки через Ctrl+V…";
+                            }
+                            setNotice(undefined);
+                            copy.mutate({ row, url, tab });
+                          }}
+                        >
+                          {copy.isPending && copy.variables.row.id === row.id
+                            ? "Копирование…"
+                            : "Скопировать PDF и открыть Telegram"}
+                        </Button>
+                      )}
                       {url && (
                         <a
-                          className="inline-flex items-center rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+                          className="inline-flex items-center text-sm underline"
                           href={url}
                           target="_blank"
                           rel="noopener noreferrer"

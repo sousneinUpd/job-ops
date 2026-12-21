@@ -18,7 +18,11 @@ import { fetchApi, fetchBlobApi } from "../api/core";
 import type { CvVersion } from "./CvLibraryPanel";
 import { CvLibraryPanel } from "./CvLibraryPanel";
 import { composeLetter } from "./compose-letter";
-import { DeliveryActions, destination } from "./DeliveryActions";
+import {
+  DeliveryActions,
+  destination,
+  prepareTelegram,
+} from "./DeliveryActions";
 import { LetterProfile, useLetterProfile } from "./LetterProfile";
 import { usePlanReview } from "./usePlanReview";
 import { VacancyBrief } from "./VacancyBrief";
@@ -133,7 +137,8 @@ export function ApplicationPlanDialog({
 
   // Reserve one tab during the click. Only navigate after the server records the handoff.
   const pendingTab = useRef<Window | null>(null);
-  function finishTab(rows: DeliveryRow[]) {
+  const [notice, setNotice] = useState<{ id: string; text: string }>();
+  async function finishTab(rows: DeliveryRow[]) {
     const tab = pendingTab.current;
     pendingTab.current = null;
     if (!tab || tab.closed) return;
@@ -143,6 +148,13 @@ export function ApplicationPlanDialog({
         if (!address || row.status[c] !== "manual") continue;
         const url = destination(c, address, row.draft);
         if (url) {
+          if (c === "telegram") {
+            setNotice({
+              id: row.id,
+              text: await prepareTelegram(row, url, tab),
+            });
+            return;
+          }
           try {
             tab.location.replace(url);
           } catch {
@@ -160,12 +172,12 @@ export function ApplicationPlanDialog({
         method: "POST",
         body: JSON.stringify({ ...plan, confirm: true }),
       }),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      await finishTab(data.rows);
       setDelivered(data.rows);
-      finishTab(data.rows);
     },
     onError: () => {
-      finishTab([]);
+      void finishTab([]);
       void options.refetch();
     },
     onSettled: () => {
@@ -715,6 +727,14 @@ export function ApplicationPlanDialog({
                 ) : (
                   <>
                     {emailCount > 0 && <p>Через Gmail сразу · {emailCount}</p>}
+                    {selected.some((row) =>
+                      selection(row).channels.includes("telegram"),
+                    ) && (
+                      <p>
+                        При открытии Telegram PDF заменит содержимое буфера
+                        Windows. В чате нажмите Ctrl+V.
+                      </p>
+                    )}
                     {manualCount > 0 && (
                       <p>
                         Вручную · {manualCount}. Откроется{" "}
@@ -771,7 +791,9 @@ export function ApplicationPlanDialog({
             ) && "Проверьте исходящие Gmail перед повтором."}
           </p>
         )}
-        {!!delivered.length && <DeliveryActions rows={delivered} />}
+        {!!delivered.length && (
+          <DeliveryActions rows={delivered} initialNotice={notice} />
+        )}
       </DialogContent>
     </Dialog>
   );
