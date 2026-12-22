@@ -5,6 +5,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { fetchApi, fetchBlobApi } from "../api/core";
 
+import { VacancyQuestions } from "./VacancyQuestions";
+
 type ManualChannel = Exclude<PlanChannel, "email">;
 const manualChannels: ManualChannel[] = ["telegram", "hh", "site"];
 export function destination(
@@ -221,6 +223,7 @@ export function DeliveryActions({
             >
               Скачать PDF · v{row.cv.version}
             </Button>
+            <VacancyQuestions key={row.cv.id} id={row.id} cvId={row.cv.id} />
             {manualChannels.map((channel) => {
               const value = row.channels[channel];
               const status = row.status[channel];
