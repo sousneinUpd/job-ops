@@ -20,6 +20,7 @@ import {
 import { fetchJobFromUrl } from "../api/admin";
 import { fetchApi } from "../api/core";
 import { transitionJobStage, updateJobStageEvent } from "../api/jobs";
+import { ApplicationPlanDialog } from "./ApplicationPlanDialog";
 import { DeliveryActions } from "./DeliveryActions";
 import {
   RejectionEditor,
@@ -469,6 +470,7 @@ export function InterviewDialog({
         ? 2500
         : false,
   });
+  const [editPlan, setEditPlan] = useState<string>();
   const history = useQuery({
     queryKey: ["jobs", "delivery", id],
     enabled: !creating && !!id,
@@ -754,8 +756,22 @@ export function InterviewDialog({
             </div>
           )}
           {sections}
+          {editPlan && (
+            <ApplicationPlanDialog
+              ids={[editPlan]}
+              initialEdit={editPlan}
+              close={() => {
+                setEditPlan(undefined);
+                void history.refetch();
+              }}
+            />
+          )}
           {history.data && (
-            <DeliveryActions key={history.data.id} rows={[history.data]} />
+            <DeliveryActions
+              key={history.data.revision ?? history.data.id}
+              rows={[history.data]}
+              onEdit={setEditPlan}
+            />
           )}
           <Contacts
             provider={provider}

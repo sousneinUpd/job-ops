@@ -5,6 +5,7 @@ import type {
   PlanResult,
   PlanRow,
 } from "@shared/application-plan";
+import { deliveredChannels, deliveryKey } from "@shared/application-plan";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -54,17 +55,37 @@ function Experience({ id }: { id: string }) {
     </p>
   ) : null;
 }
-export function ApplicationPlanDialog({
-  ids,
-  hold,
-  close,
-}: {
+type Props = {
   ids: string[];
   hold?: string;
   close: () => void;
-}) {
+  initialEdit?: string;
+};
+export function ApplicationPlanDialog(props: Props) {
+  const [edit, setEdit] = useState(props.initialEdit);
+  const [generation, reload] = useState(0);
+  return (
+    <PlanForm
+      key={generation}
+      {...props}
+      ids={edit ? [edit] : props.ids}
+      editing={!!edit}
+      change={(id) => {
+        setEdit(id);
+        reload((n) => n + 1);
+      }}
+    />
+  );
+}
+function PlanForm({
+  editing,
+  change,
+  ids,
+  hold,
+  close,
+}: Props & { editing: boolean; change: (id?: string) => void }) {
   const options = useQuery({
-    queryKey: ["application-plan-options", ids],
+    queryKey: ["application-plan-options", ids, editing],
     gcTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
@@ -78,17 +99,31 @@ export function ApplicationPlanDialog({
     queryKey: ["local-agents", "cvs"],
     queryFn: () => fetchApi<CvVersion[]>("/local-agents/cvs"),
   });
-  const rows = (options.data ?? []).filter((row) => !row.saved);
-  const saved = (options.data ?? []).flatMap((row) =>
-    row.saved ? [row.saved] : [],
-  );
+  const [addresses, setAddresses] = useState<
+    Record<string, PlanRow["channels"]>
+  >({});
+  const rows = (options.data ?? [])
+    .filter((row) => editing || !row.saved)
+    .map((row) => ({
+      ...row,
+      channels: { ...row.channels, ...addresses[row.id] },
+    }));
+  const saved = editing
+    ? []
+    : (options.data ?? []).flatMap((row) => (row.saved ? [row.saved] : []));
+  const original = editing ? rows[0]?.saved : undefined;
+  const previousCv = cvs.data?.find((v) => v.id === original?.cv.id);
+  const [adding, setAdding] = useState("");
+
   const [edits, setEdits] = useState<Record<string, Partial<Selection>>>({});
   const [preferred, setMarket] = useState<PlanInput["market"]>();
-  const market = preferred ?? rows[0]?.market ?? "ru";
+  const market = preferred ?? previousCv?.market ?? rows[0]?.market ?? "ru";
   const [lang, setLanguage] = useState<PlanInput["language"]>();
-  const language = lang ?? (market === "ru" ? "ru" : "en");
+  const language =
+    lang ?? previousCv?.language ?? (market === "ru" ? "ru" : "en");
   const [mode, setMode] = useState<PlanInput["mode"]>("manual");
-  const [cvId, setCvId] = useState("");
+  const [choice, setCvId] = useState<string>();
+  const cvId = choice ?? original?.cv.id ?? "";
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   function resetPdf() {
     setCvId("");
@@ -112,10 +147,17 @@ export function ApplicationPlanDialog({
           row.id,
           {
             selected: rows.length === 1 || !!Object.keys(row.channels).length,
-            channels: channels.filter((c) => !!row.channels[c]),
+            channels: channels.filter(
+              (c) =>
+                !!row.channels[c] &&
+                (!row.saved ||
+                  row.saved.status[c] === "manual" ||
+                  row.saved.status[c] === "failed"),
+            ),
             ...edits[row.id],
             draft:
               edits[row.id]?.draft ??
+              row.saved?.draft ??
               (row.draft.trim()
                 ? row.draft
                 : facts.trim()
@@ -167,11 +209,21 @@ export function ApplicationPlanDialog({
     tab.close();
   }
   const dispatch = useMutation({
-    mutationFn: async (plan: { input: PlanInput; review: string }) =>
-      fetchApi<{ rows: DeliveryRow[] }>("/local-agents/plans/dispatch", {
-        method: "POST",
-        body: JSON.stringify({ ...plan, confirm: true }),
-      }),
+    mutationFn: async ({
+      saveOnly,
+      ...plan
+    }: {
+      input: PlanInput;
+      review: string;
+      saveOnly: boolean;
+    }) =>
+      fetchApi<{ rows: DeliveryRow[] }>(
+        saveOnly ? "/local-agents/plans/save" : "/local-agents/plans/dispatch",
+        {
+          method: "POST",
+          body: JSON.stringify({ ...plan, confirm: true }),
+        },
+      ),
     onSuccess: async (data) => {
       await finishTab(data.rows);
       setDelivered(data.rows);
@@ -278,6 +330,8 @@ export function ApplicationPlanDialog({
           ...(cvId ? { cvId } : {}),
           items: selected.map((row) => ({
             id: row.id,
+            ...(row.saved ? { editKey: deliveryKey(row.saved) } : {}),
+            ...(addresses[row.id] ? { addresses: addresses[row.id] } : {}),
             ...(overrides[row.id] ? { cvId: overrides[row.id] } : {}),
             draft: selection(row).draft,
             channels: selection(row).channels,
@@ -296,7 +350,7 @@ export function ApplicationPlanDialog({
     : manualCount === 1 && selected.length === 1
       ? "Открыть " + labels[selection(selected[0]).channels[0]]
       : "Открыть каналы";
-  function send() {
+  function send(saveOnly = false) {
     if (
       sending.current ||
       !input ||
@@ -307,7 +361,7 @@ export function ApplicationPlanDialog({
     )
       return;
     sending.current = true;
-    if (manualCount) {
+    if (!saveOnly && manualCount) {
       try {
         const tab = window.open("about:blank", "_blank");
         if (tab) {
@@ -321,7 +375,7 @@ export function ApplicationPlanDialog({
       }
     }
     setAttempted(true);
-    dispatch.mutate({ input, review: result.review });
+    dispatch.mutate({ input, review: result.review, saveOnly });
   }
   const selectAll = (selected: boolean) => {
     setEdits(
@@ -340,7 +394,15 @@ export function ApplicationPlanDialog({
     >
       <DialogContent className="max-h-[94dvh] gap-3 w-[calc(100%_-_1.5rem)] max-w-5xl overflow-y-auto rounded-xl p-4 sm:p-5 [overflow-wrap:anywhere]">
         <div className="flex items-center justify-between gap-2 pr-7">
-          <DialogTitle>{attempted ? "Отправка отклика" : "Отклик"}</DialogTitle>
+          <DialogTitle>
+            {attempted
+              ? dispatch.variables?.saveOnly
+                ? "Черновик"
+                : "Отправка отклика"
+              : editing
+                ? "Изменить отклик"
+                : "Отклик"}
+          </DialogTitle>
           {!attempted && !!rows.length && (
             <button
               type="button"
@@ -366,6 +428,20 @@ export function ApplicationPlanDialog({
         )}
         {!attempted && (!saved.length || !!rows.length) && (
           <>
+            {editing && (
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <span>
+                  Выберите нужные каналы. Предыдущая версия останется в истории.
+                </span>
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => change()}
+                >
+                  Назад без изменений
+                </button>
+              </div>
+            )}
             {options.isLoading && <p>Загрузка вакансий…</p>}
             {(options.error || cvs.error) && (
               <p role="alert">{options.error?.message || cvs.error?.message}</p>
@@ -682,6 +758,83 @@ export function ApplicationPlanDialog({
                                   </span>
                                 </label>
                               ))}
+                            {row.saved &&
+                              Array.from(deliveredChannels(row.saved)).map(
+                                (c) => (
+                                  <p
+                                    key={c}
+                                    className="text-sm text-muted-foreground"
+                                  >
+                                    {labels[c]} · уже отправлено
+                                  </p>
+                                ),
+                              )}
+                            <button
+                              type="button"
+                              className="text-left text-sm font-medium text-primary"
+                              onClick={() =>
+                                setAdding(adding === row.id ? "" : row.id)
+                              }
+                            >
+                              {adding === row.id
+                                ? "Готово"
+                                : "+ Добавить или изменить канал"}
+                            </button>
+                            {adding === row.id &&
+                              channels
+                                .filter(
+                                  (c) =>
+                                    !row.saved ||
+                                    !deliveredChannels(row.saved).has(c),
+                                )
+                                .map((c) => (
+                                  <label key={c} className="text-xs">
+                                    {labels[c]}
+                                    <input
+                                      className="mt-1 w-full rounded border bg-background p-2 text-sm"
+                                      placeholder={
+                                        c === "telegram"
+                                          ? "@username"
+                                          : c === "email"
+                                            ? "hr@example.org"
+                                            : "https://…"
+                                      }
+                                      value={row.channels[c] ?? ""}
+                                      onChange={(e) => {
+                                        const raw = e.target.value.trim();
+                                        const value =
+                                          c === "telegram" && raw
+                                            ? "@" +
+                                              raw
+                                                .replace(
+                                                  /^(?:https?:\/\/t\.me\/|@)/i,
+                                                  "",
+                                                )
+                                                .replace(/\/$/, "")
+                                            : raw;
+                                        setAddresses((old) => ({
+                                          ...old,
+                                          [row.id]: {
+                                            ...old[row.id],
+                                            [c]: value,
+                                          },
+                                        }));
+                                        update(row, {
+                                          channels: value
+                                            ? [
+                                                ...new Set([
+                                                  ...item.channels,
+                                                  c,
+                                                ]),
+                                              ]
+                                            : item.channels.filter(
+                                                (k) => k !== c,
+                                              ),
+                                        });
+                                      }}
+                                    />
+                                  </label>
+                                ))}
                           </fieldset>
                         </div>
                       </div>
@@ -757,6 +910,20 @@ export function ApplicationPlanDialog({
                   Проверить авторежим без отправки
                 </label>
               </div>
+              {mode === "manual" && selected.length === 1 && (
+                <Button
+                  variant="outline"
+                  onClick={() => send(true)}
+                  disabled={
+                    !input ||
+                    review.blocked ||
+                    letter.isPending ||
+                    dispatch.isPending
+                  }
+                >
+                  Сохранить черновик
+                </Button>
+              )}
               {mode === "manual" ? (
                 <Button
                   className="min-w-32"
@@ -766,7 +933,7 @@ export function ApplicationPlanDialog({
                     letter.isPending ||
                     dispatch.isPending
                   }
-                  onClick={send}
+                  onClick={() => send()}
                 >
                   {actionLabel}
                 </Button>
@@ -776,7 +943,9 @@ export function ApplicationPlanDialog({
             </footer>
           </>
         )}
-        {!!saved.length && <DeliveryActions rows={saved} resumed />}
+        {!!saved.length && (
+          <DeliveryActions rows={saved} resumed onEdit={change} />
+        )}
         {dispatch.isError && (
           <p role="alert">
             {dispatch.variables?.input.items.every((item) =>
@@ -784,15 +953,26 @@ export function ApplicationPlanDialog({
             )
               ? "Показан сохранённый отклик."
               : dispatch.error.message}{" "}
-            {dispatch.variables?.input.items.some(
-              (item) =>
-                item.channels.includes("email") &&
-                !saved.some((s) => s.id === item.id),
-            ) && "Проверьте исходящие Gmail перед повтором."}
+            {!dispatch.variables?.saveOnly &&
+              dispatch.variables?.input.items.some(
+                (item) =>
+                  item.channels.includes("email") &&
+                  !saved.some((s) => s.id === item.id),
+              ) &&
+              "Проверьте исходящие Gmail перед повтором."}
           </p>
         )}
+        {dispatch.isError && (
+          <Button variant="outline" onClick={() => change()}>
+            Вернуться к отклику
+          </Button>
+        )}
         {!!delivered.length && (
-          <DeliveryActions rows={delivered} initialNotice={notice} />
+          <DeliveryActions
+            rows={delivered}
+            initialNotice={notice}
+            onEdit={change}
+          />
         )}
       </DialogContent>
     </Dialog>

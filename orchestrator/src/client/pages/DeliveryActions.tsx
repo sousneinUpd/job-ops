@@ -1,4 +1,5 @@
 import type { DeliveryRow, PlanChannel } from "@shared/application-plan";
+import { canRevise, deliveredChannels } from "@shared/application-plan";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -61,9 +62,11 @@ export function DeliveryActions({
   rows,
   resumed = false,
   initialNotice,
+  onEdit,
 }: {
   rows: DeliveryRow[];
   resumed?: boolean;
+  onEdit?: (id: string) => void;
   initialNotice?: { id: string; text: string };
 }) {
   const [notice, setNotice] = useState(initialNotice);
@@ -86,7 +89,12 @@ export function DeliveryActions({
     mutationFn: ({ id, channel }: { id: string; channel: ManualChannel }) =>
       fetchApi<DeliveryRow>("/local-agents/plans/confirm", {
         method: "POST",
-        body: JSON.stringify({ id, channel, confirm: true }),
+        body: JSON.stringify({
+          id,
+          channel,
+          confirm: true,
+          revision: (updates[id] ?? rows.find((r) => r.id === id))?.revision,
+        }),
       }),
     onSuccess: (row) => {
       setUpdates((old) => ({ ...old, [row.id]: row }));
@@ -116,6 +124,18 @@ export function DeliveryActions({
         const row = updates[original.id] ?? original;
         return (
           <article key={row.id} className="space-y-2 rounded border p-3">
+            {onEdit && canRevise(row) && (
+              <Button size="sm" onClick={() => onEdit(row.id)}>
+                {deliveredChannels(row).size
+                  ? "Добавить канал"
+                  : "Изменить отклик и каналы"}
+              </Button>
+            )}
+            {!canRevise(row) && (
+              <p className="text-sm">
+                Сначала проверьте результат отправки Gmail.
+              </p>
+            )}
             <h4>
               {row.title} · {row.company}
             </h4>
@@ -134,6 +154,35 @@ export function DeliveryActions({
             {row.status.telegram === "manual" && notice?.id === row.id && (
               <output className="block text-sm">{notice.text}</output>
             )}
+            {!!row.history?.length && (
+              <details className="text-sm">
+                <summary className="cursor-pointer">
+                  Предыдущие версии · {row.history.length}
+                </summary>
+                {row.history.map((v, i) => (
+                  <div
+                    className="my-2 rounded border p-2"
+                    key={v.revision ?? v.createdAt ?? i}
+                  >
+                    <strong>
+                      {v.cv.title} · v{v.cv.version}
+                    </strong>
+                    {Object.entries(v.channels).map(([c, address]) => (
+                      <p key={c}>
+                        {c} · {address} ·{" "}
+                        {v.status[c as PlanChannel] === "sent"
+                          ? "Отправлено " +
+                            new Date(
+                              v.sentAt?.[c as PlanChannel] ?? v.createdAt ?? "",
+                            ).toLocaleString("ru-RU")
+                          : "Без подтверждения"}
+                      </p>
+                    ))}
+                    <p className="whitespace-pre-wrap">{v.draft}</p>
+                  </div>
+                ))}
+              </details>
+            )}
             <p>{row.note}</p>
             {row.status.email && (
               <p>
@@ -144,7 +193,7 @@ export function DeliveryActions({
                     unknown: "Проверьте исходящие",
                     failed: "Ошибка",
                     pending: "Ожидает",
-                    manual: "Вручную",
+                    manual: "Черновик",
                   }[row.status.email]
                 }
               </p>

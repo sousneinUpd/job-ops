@@ -190,3 +190,76 @@ it("reopens a manual Telegram draft directly without dispatching or suggesting G
     api.mock.calls.some(([path]) => /preview|dispatch|confirm/.test(path)),
   ).toBe(false);
 });
+
+it("edits a site-only draft, switches to a new Telegram contact and saves without dispatch", async () => {
+  const api = vi.mocked(fetchApi);
+  api.mockReset();
+  const saved = {
+    ...row,
+    channels: { site: "https://example.org/jobs/123" },
+    draft: "Original",
+    status: { site: "manual" },
+    cv,
+    note: "",
+    createdAt: "2026-01-01",
+  };
+  api.mockImplementation(async (path, options) => {
+    if (path.endsWith("/options"))
+      return [
+        {
+          ...row,
+          channels: { ...saved.channels, telegram: "@example" },
+          saved,
+        },
+      ];
+    if (path.endsWith("/cvs")) return [cv];
+    if (path.endsWith("/background")) return {};
+    if (path.endsWith("/experience")) return {};
+    if (path.endsWith("/preview")) {
+      const item = JSON.parse(String(options?.body)).items[0];
+      return {
+        review: "ok",
+        rows: [
+          {
+            ...row,
+            cv,
+            channels: { telegram: "@example" },
+            draft: item.draft,
+            issues: [],
+          },
+        ],
+      };
+    }
+    if (path.endsWith("/save"))
+      return {
+        rows: [
+          {
+            ...saved,
+            draft: "Edited",
+            channels: { telegram: "@example" },
+            status: { telegram: "manual" },
+            note: "Saved!",
+          },
+        ],
+      };
+    throw Error("Unexpected request " + path);
+  });
+  renderWithQueryClient(<ApplicationPlanDialog ids={["1"]} close={() => {}} />);
+  fireEvent.click(await screen.findByText("Изменить отклик и каналы"));
+  const field = await screen.findByLabelText("Текст: Android Developer");
+  expect(field).toHaveValue("Original");
+  fireEvent.change(field, { target: { value: "Edited" } });
+  fireEvent.click(screen.getByLabelText(/example.org\/jobs/));
+  fireEvent.click(screen.getByLabelText(/@example/));
+  const save = screen.getByText("Сохранить черновик");
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await screen.findByText("Saved!");
+  const call = api.mock.calls.find(([p]) => p.endsWith("/save"));
+  expect(JSON.parse(String(call?.[1]?.body)).input.items[0]).toMatchObject({
+    draft: "Edited",
+    channels: ["telegram"],
+    editKey: expect.any(String),
+  });
+  expect(api.mock.calls.some(([p]) => p.endsWith("/dispatch"))).toBe(false);
+});
