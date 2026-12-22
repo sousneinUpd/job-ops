@@ -391,3 +391,69 @@ it("saves a revised draft with a new contact without sending or accepting an obs
     await stopServer(t.server);
   }
 });
+
+vi.mock("@server/services/document-text-extraction", () => ({
+  extractPdfText: vi.fn().mockResolvedValue("Android SDK"),
+}));
+const model = vi.hoisted(() => vi.fn());
+vi.mock(
+  "@server/services/local-tasks/model-engine",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@server/services/local-tasks/model-engine")
+    >()),
+    installedModels: () => ["qwen3:4b-instruct"],
+    previewModel: model,
+  }),
+);
+
+it("answers questions from the saved plan without confirming hh or emailing", async () => {
+  const t = await setup();
+  try {
+    const input = {
+      ...t.input,
+      items: [{ ...t.input.items[0], channels: ["hh"] }],
+    };
+    const { review } = await t.request(t.path + "preview", input);
+    const { rows } = await t.request(t.path + "dispatch", {
+      input,
+      review,
+      confirm: true,
+    });
+    await t.request(t.path + "background", {
+      language: "ru",
+      facts: "Три года Kotlin",
+    });
+    const body = {
+      id: t.id,
+      cvId: t.cv.id,
+      questions: "1. Опыт Kotlin?\n2. Стаж KMP?",
+    };
+    const url = t.path + "questions";
+    await t.request(url, { ...body, questions: " " }, 400);
+    await t.request(
+      url,
+      { ...body, cvId: "11111111-1111-4111-8111-111111111111" },
+      409,
+    );
+    expect(model).not.toHaveBeenCalled();
+    model.mockResolvedValueOnce({
+      text: JSON.stringify({ answer1: "Три года", answer2: "[уточнить]" }),
+    });
+    expect(await t.request(url, body)).toEqual({
+      answer: "1. Три года\n\n2. [уточнить]",
+    });
+    expect(model.mock.calls[0][1].messages[1].content).toContain(
+      "Три года Kotlin",
+    );
+    expect(model.mock.calls[0][1].messages[1].content).toContain("Android SDK");
+    model.mockResolvedValueOnce({ text: '{"answer1":"Три года"}' });
+    await t.request(url, body, 503);
+    expect(
+      (await t.request(t.path + "options", { ids: [t.id] }))[0].saved,
+    ).toEqual(rows[0]);
+    expect(gmail.send).not.toHaveBeenCalled();
+  } finally {
+    await stopServer(t.server);
+  }
+});

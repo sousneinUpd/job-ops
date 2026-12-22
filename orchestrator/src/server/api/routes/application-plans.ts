@@ -6,6 +6,7 @@ import { asyncRoute, ok } from "@infra/http";
 import { db } from "@server/db";
 import * as jobs from "@server/repositories/jobs";
 import { getStageEvents } from "@server/services/applicationTracking";
+import { extractPdfText } from "@server/services/document-text-extraction";
 import { chooseLocalApplicationResume } from "@server/services/ghostwriter-context";
 import { dispatch } from "@server/services/local-tasks/application-delivery";
 import {
@@ -19,6 +20,9 @@ import {
   type Identity,
   ledger,
 } from "@server/services/local-tasks/delivery-ledger";
+import { installedModels } from "@server/services/local-tasks/model-engine";
+import { modelChoices } from "@server/services/local-tasks/model-settings";
+import { answerQuestions } from "@server/services/local-tasks/questions";
 import {
   copyResumeFile,
   localClipboardAllowed,
@@ -220,6 +224,63 @@ export function planRouter(
     res.setHeader("Cache-Control", "private, no-store");
     next();
   });
+  router.post(
+    "/questions",
+    asyncRoute(async (req, res) => {
+      const parsed = z
+        .object({
+          id: z.string().min(1).max(200),
+          cvId: z.string().uuid(),
+          questions: z.string().trim().min(1).max(2000),
+        })
+        .strict()
+        .safeParse(req.body);
+      if (!parsed.success)
+        throw badRequest("Вставьте вопросы длиной до 2000 символов.");
+      const identity = owner();
+      const { id, cvId, questions } = parsed.data;
+      const saved = ledger(identity).read(id);
+      if (!saved || saved.cv.id !== cvId)
+        throw conflict("Отклик изменился. Откройте его заново.");
+      const job = await jobs.getJobById(id);
+      if (!job) throw notFound("Вакансия не найдена.");
+      const library = createCvLibrary(db.$client);
+      const cv = library.list(identity).find((v) => v.id === cvId);
+      const file = library.file(identity, cvId);
+      if (!cv || !file) throw notFound("Резюме не найдено.");
+      if (!ready(identity))
+        throw conflict("Возобновите работу локальных агентов.");
+      const installed = installedModels();
+      const model = modelChoices(identity, installed).letter;
+      if (!installed.includes(model))
+        throw conflict(
+          "Выберите установленную локальную модель для сопроводительных писем.",
+        );
+      db.$client.exec(schemaSql);
+      const background = db.$client
+        .prepare(
+          "SELECT facts FROM local_letter_profiles WHERE tenant=@tenant AND user=@user AND profile=@profile AND language=@language",
+        )
+        .pluck()
+        .get({ ...identity, language: cv.language });
+      const facts = typeof background === "string" ? background : "";
+      const resume = await extractPdfText(file).catch(() => "");
+      if (!resume.trim() && !facts.trim())
+        throw conflict(
+          "Не удалось прочитать PDF. Добавьте информацию о себе в разделе резюме.",
+        );
+      ok(
+        res,
+        await answerQuestions(model, {
+          questions,
+          language: cv.language,
+          resume,
+          facts,
+          vacancy: [job.title, job.employer, job.jobDescription].join("\n"),
+        }),
+      );
+    }),
+  );
   router.get(
     "/background",
     asyncRoute(async (_req, res) => {
