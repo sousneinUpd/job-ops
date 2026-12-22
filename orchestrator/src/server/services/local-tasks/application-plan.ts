@@ -19,6 +19,16 @@ const schema = z
         z
           .object({
             id,
+            editKey: z.string().min(1).max(200).optional(),
+            addresses: z
+              .object({
+                email: z.string().max(254).optional(),
+                telegram: z.string().max(80).optional(),
+                hh: z.string().max(2000).optional(),
+                site: z.string().max(2000).optional(),
+              })
+              .strict()
+              .optional(),
             cvId: z.string().uuid().optional(),
             channels: z
               .array(z.enum(["telegram", "email", "hh", "site"]))

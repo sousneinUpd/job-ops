@@ -24,7 +24,12 @@ import {
   localClipboardAllowed,
 } from "@server/services/local-tasks/telegram-clipboard";
 import { jobKey } from "@shared/android-profile";
-import type { PlanInput, PlanRow } from "@shared/application-plan";
+import {
+  deliveredChannels,
+  type PlanChannel,
+  type PlanInput,
+  type PlanRow,
+} from "@shared/application-plan";
 import { employerKey } from "@shared/availability";
 import { Router } from "express";
 import { z } from "zod";
@@ -59,7 +64,8 @@ function availability(id: string, event: string, url: string) {
   return "Нет свежего подтверждения, что вакансия открыта.";
 }
 
-async function options(ids: string[]) {
+async function options(ids: string[], identity: Identity) {
+  const log = ledger(identity);
   const seen = new Set<string>();
   let company = "";
   const rows: PlanRow[] = [];
@@ -67,11 +73,15 @@ async function options(ids: string[]) {
     const job = await jobs.getJobById(id);
     if (!job) throw notFound("Вакансия не найдена.");
     const event = (await getStageEvents(id)).at(-1);
+    const saved = log.read(id);
     if (
       !event ||
-      event.toStage !== "created" ||
-      job.status !== "in_progress" ||
-      job.appliedAt
+      !(
+        (event.toStage === "created" &&
+          job.status === "in_progress" &&
+          !job.appliedAt) ||
+        (saved && event.toStage === "applied")
+      )
     )
       throw conflict("Статус изменился или отклик уже был. Обновите доску.");
     const key = employerKey(job.employer, id);
@@ -88,6 +98,11 @@ async function options(ids: string[]) {
       tg: details.tg,
       mail: details.mail,
     });
+    if (saved) {
+      for (const [key, value] of Object.entries(saved.channels))
+        channels[key as PlanChannel] = value;
+      for (const channel of deliveredChannels(saved)) delete channels[channel];
+    }
     const warning = [availability(id, event.id, job.jobUrl)];
     if (
       notes.some((n) =>
@@ -104,6 +119,7 @@ async function options(ids: string[]) {
       ) || /росси|москва|петербург|russia/i.test(job.location || "");
     rows.push({
       id,
+      saved: saved ?? undefined,
       description: job.jobDescription?.slice(0, 4600),
       summary: details.summary?.slice(0, 600),
       project: details.project?.slice(0, 900),
@@ -122,13 +138,42 @@ async function options(ids: string[]) {
 }
 
 async function evaluate(identity: Identity, input: PlanInput) {
-  const { rows, company } = await options(input.items.map((item) => item.id));
+  const { rows, company } = await options(
+    input.items.map((item) => item.id),
+    identity,
+  );
   const library = createCvLibrary(db.$client);
   const { market, language } = input;
   const variants = library
     .list(identity)
     .filter((v) => v.market === market && v.language === language);
   const result = rows.map((row, i) => {
+    const item = input.items[i];
+    if (item.editKey)
+      ledger(identity).checkEdit(row.id, item.channels, item.editKey);
+    if (
+      row.saved &&
+      !item.editKey &&
+      Object.values(row.saved.status).includes("sent")
+    )
+      throw conflict("Откройте сохранённый отклик для добавления канала.");
+    if (item.addresses) {
+      for (const channel of item.channels) {
+        const address = item.addresses[channel];
+        if (address === undefined) continue;
+        const valid = destinations({
+          jobUrl: channel === "hh" || channel === "site" ? address : "",
+          applicationLink: null,
+          tg: channel === "telegram" ? address : undefined,
+          mail: channel === "email" ? address : undefined,
+        })[channel];
+        if (!valid || valid !== address)
+          throw badRequest(
+            "Проверьте адрес канала. Для Telegram укажите @username, для сайта — прямую HTTPS-ссылку.",
+          );
+        row.channels[channel] = valid;
+      }
+    }
     const cvId = input.items[i].cvId ?? input.cvId;
     const choice = cvId
       ? variants.find((v) => v.id === cvId)
@@ -154,6 +199,7 @@ const confirmSchema = z
   .object({
     id: z.string().min(1),
     channel: z.enum(["telegram", "hh", "site"]),
+    revision: z.string().uuid().optional(),
     confirm: z.literal(true),
   })
   .strict();
@@ -274,12 +320,7 @@ export function planRouter(
       const parsed = optionsSchema.safeParse(req.body);
       if (!parsed.success)
         throw badRequest("Выберите от одной до 50 разных вакансий.");
-      const { rows } = await options(parsed.data.ids);
-      const log = ledger(identity);
-      ok(
-        res,
-        rows.map((row) => ({ ...row, saved: log.read(row.id) ?? undefined })),
-      );
+      ok(res, (await options(parsed.data.ids, identity)).rows);
     }),
   );
   router.post(
@@ -346,11 +387,13 @@ export function planRouter(
       if (!parsed.success) throw badRequest("Подтвердите ручную отправку.");
       const { id, channel } = parsed.data;
       if (!(await jobs.getJobById(id))) throw notFound();
-      ok(res, ledger(identity).confirm(id, channel));
+      ok(
+        res,
+        ledger(identity).confirm(id, channel, undefined, parsed.data.revision),
+      );
     }),
   );
-  router.post(
-    "/dispatch",
+  const submitPlan = (saveOnly: boolean) =>
     asyncRoute(async (req, res) => {
       const identity = owner();
       const parsed = dispatchSchema.safeParse(req.body);
@@ -361,13 +404,43 @@ export function planRouter(
       const check = reviews.get(parsed.data.review);
       if (!check || check.expires < Date.now())
         throw conflict("Проверка устарела. Сформируйте план заново.");
-      if (!ready(identity)) throw conflict("Агенты приостановлены.");
+
+      if (!saveOnly && !ready(identity))
+        throw conflict("Агенты приостановлены.");
       const rows = await evaluate(identity, input);
       if (
         check.hash !== fingerprint({ identity, input, rows }) ||
         !reviews.delete(parsed.data.review)
       )
         throw conflict("План изменился. Повторите проверку.");
+      if (saveOnly) {
+        const [row] = rows;
+        if (
+          rows.length !== 1 ||
+          !row?.cv ||
+          !row.draft.trim() ||
+          Object.keys(row.channels).length !== input.items[0].channels.length
+        )
+          throw badRequest("Выберите резюме, каналы и заполните письмо.");
+        const { id, title, company, cv, channels, draft } = row;
+        const log = ledger(identity);
+        log.reserve(
+          {
+            id,
+            title,
+            company,
+            cv,
+            channels,
+            draft,
+            status: Object.fromEntries(
+              Object.keys(channels).map((key) => [key, "manual"]),
+            ),
+            note: "Черновик сохранён без отправки.",
+          },
+          input.items[0].editKey,
+        );
+        return ok(res, { rows: [log.read(id)] });
+      }
       const result = await dispatch(
         identity,
         rows,
@@ -382,9 +455,15 @@ export function planRouter(
             throw conflict("План изменился. Повторите проверку.");
         },
         () => ready(identity),
+        new Map(
+          input.items.flatMap((item) =>
+            item.editKey ? [[item.id, item.editKey] as const] : [],
+          ),
+        ),
       );
       ok(res, { rows: result });
-    }),
-  );
+    });
+  router.post("/save", submitPlan(true));
+  router.post("/dispatch", submitPlan(false));
   return router;
 }

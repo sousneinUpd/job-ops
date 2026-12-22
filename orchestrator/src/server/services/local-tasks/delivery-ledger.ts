@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { conflict } from "@infra/errors";
 import { db, schema } from "@server/db";
 import {
@@ -7,6 +8,11 @@ import {
 } from "@server/services/applicationTracking";
 import { privateDataScopeFilter } from "@server/tenancy/private-scope";
 import type { DeliveryRow, PlanChannel } from "@shared/application-plan";
+import {
+  canRevise,
+  deliveredChannels,
+  deliveryKey,
+} from "@shared/application-plan";
 import { employerKey } from "@shared/availability";
 import { and, desc, eq, sql } from "drizzle-orm";
 export type Identity = { tenant: string; user: string; profile: string };
@@ -41,16 +47,39 @@ export function ledger(identity: Identity) {
       .limit(1)
       .get()?.stage;
   }
-  const reserve = client.transaction((row: DeliveryRow) => {
-    if (stage(row.id) !== "created" || read(row.id))
+  function checkEdit(job: string, channels: PlanChannel[], key?: string) {
+    const previous = read(job);
+    if (!previous && !key) return;
+    if (!previous || !canRevise(previous) || deliveryKey(previous) !== key)
+      throw conflict(
+        "План изменился или отправка ещё не подтверждена. Откройте отклик заново.",
+      );
+    const sent = deliveredChannels(previous);
+    if (channels.some((c) => sent.has(c)))
+      throw conflict("По этому каналу уже отправлено.");
+    return previous;
+  }
+  const reserve = client.transaction((row: DeliveryRow, key?: string) => {
+    const previous = checkEdit(
+      row.id,
+      Object.keys(row.channels) as PlanChannel[],
+      key,
+    );
+    const current = stage(row.id);
+    if (current !== "created" && !(previous && current === "applied"))
       throw conflict(
         "План уже зарегистрирован или этап изменился. Откройте детали вакансии.",
       );
+    if (previous) {
+      const { history, ...snapshot } = previous;
+      row.history = [...(history ?? []), snapshot];
+      row.revision = randomUUID();
+    }
     // The reviewed version, including a manual override, must outlive library changes.
     const pin = client
       .prepare(`INSERT INTO local_cv_pins(tenant,user,profile,attempt,company,market,language,cv)
     SELECT tenant,user,profile,@attempt,@company,market,language,id FROM local_cv_versions
-    WHERE tenant=@tenant AND user=@user AND profile=@profile AND id=@cv`)
+    WHERE tenant=@tenant AND user=@user AND profile=@profile AND id=@cv ON CONFLICT(tenant,user,profile,attempt) DO UPDATE SET cv=excluded.cv,market=excluded.market,language=excluded.language`)
       .run({
         ...identity,
         attempt: "plan:" + row.id,
@@ -61,7 +90,7 @@ export function ledger(identity: Identity) {
     row.createdAt = new Date().toISOString();
     client
       .prepare(`INSERT INTO local_application_delivery(tenant,user,profile,job,data,created,updated)
- VALUES(@tenant,@user,@profile,@job,@data,@now,@now)`)
+ VALUES(@tenant,@user,@profile,@job,@data,@now,@now) ON CONFLICT(tenant,user,profile,job) DO UPDATE SET data=excluded.data,updated=excluded.updated`)
       .run({
         ...identity,
         job: row.id,
@@ -70,10 +99,17 @@ export function ledger(identity: Identity) {
       });
   });
   const confirm = client.transaction(
-    (job: string, channel: PlanChannel, receipt?: string) => {
+    (
+      job: string,
+      channel: PlanChannel,
+      receipt?: string,
+      revision?: string,
+    ) => {
       const row = read(job);
       if (!row || !row.channels[channel])
         throw conflict("Канал отсутствует в сохранённом плане.");
+      if (channel !== "email" && row.revision !== revision)
+        throw conflict("Подтверждение относится к другой версии отклика.");
       if (row.status[channel] === "sent") return row;
       if (
         channel === "email"
@@ -81,7 +117,7 @@ export function ledger(identity: Identity) {
           : row.status[channel] !== "manual"
       )
         throw conflict("Недоступное подтверждение.");
-      const first = !Object.values(row.status).includes("sent");
+      const first = deliveredChannels(row).size === 0;
       row.status[channel] = "sent";
       row.sentAt = { ...row.sentAt, [channel]: new Date().toISOString() };
       if (channel === "email") row.note = "Gmail подтвердил отправку.";
@@ -106,5 +142,10 @@ export function ledger(identity: Identity) {
       return row;
     },
   );
-  return { read, reserve: reserve.immediate, confirm: confirm.immediate };
+  return {
+    read,
+    checkEdit,
+    reserve: reserve.immediate,
+    confirm: confirm.immediate,
+  };
 }

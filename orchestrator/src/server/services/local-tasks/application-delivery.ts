@@ -1,7 +1,11 @@
 import { badRequest, conflict, notFound } from "@infra/errors";
 import { db } from "@server/db";
 import * as jobs from "@server/repositories/jobs";
-import type { DeliveryRow, PlanResult } from "@shared/application-plan";
+import type {
+  DeliveryRow,
+  PlanChannel,
+  PlanResult,
+} from "@shared/application-plan";
 import {
   prepareGmailApplication,
   sendPreparedGmailApplication,
@@ -36,14 +40,16 @@ export async function dispatch(
   rows: Row[],
   recheck: (row: Row) => Promise<void>,
   ready: () => boolean,
+  edits = new Map<string, string>(),
 ) {
   const log = ledger(identity);
   for (const row of rows) {
     validate(row);
-    if (log.read(row.id))
-      throw conflict(
-        "Уже есть сохранённый план. Откройте детали вакансии и проверьте каналы.",
-      );
+    log.checkEdit(
+      row.id,
+      Object.keys(row.channels) as PlanChannel[],
+      edits.get(row.id),
+    );
   }
   const library = createCvLibrary(db.$client);
   const results: DeliveryRow[] = [];
@@ -90,7 +96,7 @@ export async function dispatch(
         row.note =
           "Нет подтверждения Gmail. Проверьте отправленные письма. Повтор заблокирован.";
       }
-      log.reserve(row);
+      log.reserve(row, edits.get(row.id));
       reserved = true;
       if (prepared) {
         const receipt = await sendPreparedGmailApplication(
@@ -105,7 +111,7 @@ export async function dispatch(
         continue;
       }
       const previous = log.read(id);
-      if (previous) {
+      if (previous && !edits.has(id)) {
         results.push(previous);
         continue;
       }

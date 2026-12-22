@@ -1,4 +1,5 @@
 import { fixturePdf } from "@server/services/local-tasks/cv-fixture";
+import { deliveryKey } from "@shared/application-plan";
 import { expect, it, vi } from "vitest";
 import { startServer, stopServer } from "./test-utils";
 
@@ -233,6 +234,158 @@ it("copies only the reviewed Telegram PDF and does not mark the application sent
     expect((await t.request(t.path + "history/" + t.id)).status.telegram).toBe(
       "manual",
     );
+    expect(gmail.send).not.toHaveBeenCalled();
+  } finally {
+    await stopServer(t.server);
+  }
+});
+
+it("revises a saved manual hh draft and confirms Telegram", async () => {
+  const t = await setup();
+  try {
+    const input = {
+      ...t.input,
+      items: [{ ...t.input.items[0], channels: ["hh"] }],
+    };
+    const first = await t.request(t.path + "preview", input);
+    const { rows } = await t.request(t.path + "dispatch", {
+      input,
+      review: first.review,
+      confirm: true,
+    });
+    const saved = rows[0];
+    const edited = {
+      ...input,
+      items: [
+        {
+          ...input.items[0],
+          editKey: deliveryKey(saved),
+          draft: "Revised",
+          channels: ["telegram"],
+        },
+      ],
+    };
+    const preview = await t.request(t.path + "preview", edited);
+    const result = await t.request(t.path + "dispatch", {
+      input: edited,
+      review: preview.review,
+      confirm: true,
+    });
+    const saved2 = result.rows[0];
+    expect(saved2.draft).toBe("Revised");
+    expect(saved2.status.telegram).toBe("manual");
+    await t.request(t.path + "preview", edited, 409);
+    const confirmed = await t.request(t.path + "confirm", {
+      id: t.id,
+      channel: "telegram",
+      revision: saved2.revision,
+      confirm: true,
+    });
+    expect(confirmed.status.telegram).toBe("sent");
+    expect(gmail.prepare).not.toHaveBeenCalled();
+    expect(gmail.send).not.toHaveBeenCalled();
+  } finally {
+    await stopServer(t.server);
+  }
+});
+
+it("adds Telegram after confirmed hh without repeating the sent channel", async () => {
+  const t = await setup();
+  try {
+    const input = {
+      ...t.input,
+      items: [{ ...t.input.items[0], channels: ["hh"] }],
+    };
+    const first = await t.request(t.path + "preview", input);
+    await t.request(t.path + "dispatch", {
+      input,
+      review: first.review,
+      confirm: true,
+    });
+    const saved = await t.request(t.path + "confirm", {
+      id: t.id,
+      channel: "hh",
+      confirm: true,
+    });
+    const [opened] = await t.request(t.path + "options", { ids: [t.id] });
+    const edited = {
+      ...input,
+      items: [
+        {
+          ...input.items[0],
+          editKey: deliveryKey(opened.saved),
+          channels: ["telegram"],
+        },
+      ],
+    };
+    await t.request(
+      t.path + "preview",
+      {
+        ...edited,
+        items: [{ ...edited.items[0], channels: ["hh"] }],
+      },
+      409,
+    );
+    const preview = await t.request(t.path + "preview", edited);
+    const { rows } = await t.request(t.path + "dispatch", {
+      input: edited,
+      review: preview.review,
+      confirm: true,
+    });
+    expect(rows[0].status).toEqual({ telegram: "manual" });
+    expect(rows[0].channels.hh).toBeUndefined();
+    expect(rows[0].history[0].status.hh).toBe("sent");
+    expect(saved.status.hh).toBe("sent");
+    expect((await t.request("interviews/" + t.id)).job.appliedAt).toBeTruthy();
+    expect(gmail.prepare).not.toHaveBeenCalled();
+    expect(gmail.send).not.toHaveBeenCalled();
+  } finally {
+    await stopServer(t.server);
+  }
+});
+
+it("saves a revised draft with a new contact without sending or accepting an obsolete confirmation", async () => {
+  const t = await setup();
+  try {
+    const input = {
+      ...t.input,
+      items: [{ ...t.input.items[0], channels: ["hh"] }],
+    };
+    const preview = await t.request(t.path + "preview", input);
+    const { rows } = await t.request(t.path + "save", {
+      input,
+      review: preview.review,
+      confirm: true,
+    });
+    const next = {
+      ...input,
+      items: [
+        {
+          ...input.items[0],
+          draft: "Edited",
+          editKey: deliveryKey(rows[0]),
+          addresses: { email: "other@example.org" },
+          channels: ["hh", "email"],
+        },
+      ],
+    };
+    const check = await t.request(t.path + "preview", next);
+    const result = await t.request(t.path + "save/", {
+      input: next,
+      review: check.review,
+      confirm: true,
+    });
+    expect(result.rows[0].channels.email).toBe("other@example.org");
+    expect(result.rows[0].draft).toBe("Edited");
+    const [reopened] = await t.request(t.path + "options", { ids: [t.id] });
+    expect(reopened.channels.email).toBe("other@example.org");
+    await t.request(
+      t.path + "confirm",
+      { id: t.id, channel: "hh", confirm: true },
+      409,
+    );
+    expect((await t.request("interviews/" + t.id)).job.appliedAt).toBeFalsy();
+    expect(gmail.prepare).not.toHaveBeenCalled();
     expect(gmail.send).not.toHaveBeenCalled();
   } finally {
     await stopServer(t.server);
